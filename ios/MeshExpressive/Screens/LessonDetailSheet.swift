@@ -1,78 +1,69 @@
 import SwiftUI
 import PhotosUI
 
-// Порт ui/components/LessonDetailBottomSheet.kt: тема, кабинет, учитель, ДЗ, материалы/тесты,
-// прикрепление фото работы (галерея). Генератор «битого» JPEG не портирован.
+// Порт ui/components/LessonDetailBottomSheet.kt: тема, кабинет, учитель, ДЗ, материалы и тесты,
+// прикрепление фото работы. Генератор «битого» JPEG не портирован.
 
 struct LessonDetailSheet: View {
     @Environment(AppStore.self) private var store
-    @Environment(\.mesh) private var c
+    @Environment(\.dismiss) private var dismiss
     let lesson: EventItem
     @State private var detail: LessonDetail?
+    @State private var resolved: [String: LessonDetail.Material] = [:]
     @State private var openTest: (title: String, url: URL)?
     @State private var photo: PhotosPickerItem?
     @State private var status: String?
-    @State private var resolved: [String: LessonDetail.Material] = [:]
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text(lesson.subjectName ?? "Урок").font(.meshHeadline).foregroundStyle(c.onSurface)
-                HStack {
-                    Pill(text: "\(MeshDate.time(lesson.startAt)) – \(MeshDate.time(lesson.finishAt))", icon: "clock")
-                    if let r = lesson.roomNumber { Pill(text: "Каб. \(r)", icon: "door.left.hand.open") }
+        NavigationStack {
+            List {
+                Section {
+                    LabeledContent("Время", value: "\(MeshDate.time(lesson.startAt)) – \(MeshDate.time(lesson.finishAt))")
+                    if let r = lesson.roomNumber { LabeledContent("Кабинет", value: r) }
+                    if let t = (lesson.teacher ?? detail?.teacher)?.fullName, !t.isEmpty { LabeledContent("Учитель", value: t) }
                 }
-                if let t = (lesson.teacher ?? detail?.teacher)?.fullName, !t.isEmpty { row("person.fill", "Учитель", t) }
-                if let theme = detail?.details?.lessonTopic ?? lesson.lessonTheme, !theme.isEmpty { row("text.book.closed.fill", "Тема", theme) }
-                ForEach(lesson.marks ?? [], id: \.self) { m in
-                    HStack(spacing: 12) {
-                        MarkPlaque(value: m.value ?? "?", weight: m.weight)
-                        VStack(alignment: .leading) {
-                            Text("Оценка").font(.meshLabel)
-                            if let cm = m.comment, !cm.isEmpty { Text(cm).font(.meshCaption).foregroundStyle(c.onSurfaceVariant) }
+                if let theme = detail?.details?.lessonTopic ?? lesson.lessonTheme, !theme.isEmpty {
+                    Section("Тема") { Text(theme).textSelection(.enabled) }
+                }
+                if let ms = lesson.marks, !ms.isEmpty {
+                    Section("Оценки") {
+                        ForEach(ms, id: \.self) { m in
+                            HStack(spacing: 12) {
+                                MarkPlaque(value: m.value ?? "?", weight: m.weight)
+                                if let cm = m.comment, !cm.isEmpty { Text(cm).foregroundStyle(.secondary) }
+                            }
                         }
                     }
                 }
-                if let hws = detail?.lessonHomeworks, !hws.isEmpty {
-                    ForEach(hws, id: \.self) { h in row("list.bullet.clipboard.fill", "Домашнее задание", h.homework ?? "") }
-                } else if let hw = lesson.homework?.descriptions, !hw.isEmpty {
-                    row("list.bullet.clipboard.fill", "Домашнее задание", hw.joined(separator: "\n"))
+                let hwTexts = detail?.lessonHomeworks?.compactMap(\.homework) ?? lesson.homework?.descriptions ?? []
+                if !hwTexts.filter({ !$0.isEmpty }).isEmpty {
+                    Section("Домашнее задание") {
+                        ForEach(hwTexts, id: \.self) { Text(LocalizedStringKey($0)).textSelection(.enabled) }
+                    }
                 }
                 let materials = (detail?.details?.additionalMaterials ?? []) + (detail?.lessonHomeworks ?? []).flatMap { $0.additionalMaterials ?? [] }
                 if !materials.isEmpty {
-                    Text("Материалы и тесты").font(.meshTitleSmall).padding(.top, 6)
-                    ForEach(materials, id: \.self) { m in materialRow(m) }
+                    Section("Материалы и тесты") {
+                        ForEach(materials, id: \.self) { materialRow($0) }
+                    }
                 }
                 if let hwId = detail?.lessonHomeworks?.first?.homeworkEntryStudentId {
-                    PhotosPicker(selection: $photo, matching: .images) {
-                        Label("Прикрепить фото работы", systemImage: "photo.badge.plus").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.glassProminent).tint(c.primary)
-                    .onChange(of: photo) { Task { await upload(hwId) } }
+                    Section {
+                        PhotosPicker(selection: $photo, matching: .images) {
+                            Label("Прикрепить фото работы", systemImage: "photo.badge.plus")
+                        }
+                        .onChange(of: photo) { Task { await upload(hwId) } }
+                    } footer: { if let status { Text(status) } }
                 }
-                if let status { Text(status).font(.meshCaption).foregroundStyle(c.onSurfaceVariant) }
             }
-            .padding(24)
+            .navigationTitle(lesson.subjectName ?? "Урок").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
-        .presentationBackground(.regularMaterial)
-        .presentationCornerRadius(32)
         .task { await loadDetail() }
         .fullScreenCover(isPresented: Binding(get: { openTest != nil }, set: { if !$0 { openTest = nil } })) {
             if let t = openTest { TestWebView(title: t.title, url: t.url) }
         }
-    }
-
-    private func row(_ icon: String, _ title: String, _ value: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: icon).foregroundStyle(c.primary).frame(width: 24)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.meshCaption).foregroundStyle(c.onSurfaceVariant)
-                Text(LocalizedStringKey(value)).font(.meshBody).foregroundStyle(c.onSurface).textSelection(.enabled)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(14).meshGlass(c.surfaceContainerHighest.opacity(0.35), in: M3.sheetCard)
     }
 
     private func materialRow(_ raw: LessonDetail.Material) -> some View {
@@ -82,22 +73,17 @@ struct LessonDetailSheet: View {
         let url = MeshAPI.launchURL(rawLink: link, uuid: raw.uuid)
         let isTest = (m.type ?? "").contains("test") || (m.actionName ?? "").localizedCaseInsensitiveContains("выполн")
         return Button {
-            guard let url else { return }
-            openTest = (m.title ?? "Материал", url)
+            if let url { openTest = (m.title ?? "Материал", url) }
         } label: {
-            HStack(spacing: 12) {
-                Image(systemName: isTest ? "checklist" : "doc.richtext").font(.system(size: 18, weight: .semibold))
-                    .frame(width: 40, height: 40).meshGlass(c.primaryContainer.opacity(0.8), in: M3.badge).foregroundStyle(c.onPrimaryContainer)
+            Label {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(m.title ?? "Материал").font(.meshTitleSmall).foregroundStyle(c.onSurface).multilineTextAlignment(.leading)
-                    Text(m.typeName ?? m.actionName ?? "").font(.meshCaption).foregroundStyle(c.onSurfaceVariant)
+                    Text(m.title ?? "Материал").foregroundStyle(.primary)
+                    if let t = m.typeName ?? m.actionName { Text(t).font(.subheadline).foregroundStyle(.secondary) }
                 }
-                Spacer()
-                Image(systemName: "chevron.right").foregroundStyle(c.onSurfaceVariant)
+            } icon: {
+                Image(systemName: isTest ? "checklist" : "doc.richtext")
             }
-            .padding(12).meshGlass(c.surfaceContainerHighest.opacity(0.35), in: M3.sheetCard)
         }
-        .buttonStyle(.plain)
         .disabled(url == nil)
     }
 

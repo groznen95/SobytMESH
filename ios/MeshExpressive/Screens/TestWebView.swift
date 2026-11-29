@@ -105,7 +105,6 @@ struct CdzPayload {
 
 struct TestWebView: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.mesh) private var c
     let title: String
     let url: URL
     enum Mode: String, CaseIterable { case test = "Тест", tasks = "Задания" }
@@ -119,19 +118,15 @@ struct TestWebView: View {
                 WebViewRepresentable(url: url, controller: controller)
                     .ignoresSafeArea(edges: .bottom)
                     .opacity(mode == .test ? 1 : 0)
-                if mode == .tasks {
-                    MeshBackdrop()
-                    CdzTasksList(controller: controller, toast: $toast)
-                }
+                if mode == .tasks { CdzTasksList(controller: controller, toast: $toast) }
             }
-            .safeAreaInset(edge: .top) {
-                ConnectedButtonGroup(options: Mode.allCases, selection: $mode, label: { $0.rawValue },
-                                     icon: { $0 == .test ? "safari" : "list.number" })
-                    .padding(.vertical, 6)
-            }
-            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Закрыть", systemImage: "xmark") { dismiss() } }
+                ToolbarItem(placement: .principal) {
+                    Picker("Режим", selection: $mode) { ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                        .pickerStyle(.segmented).frame(width: 200)
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button("Обновить", systemImage: "arrow.clockwise") {
                         if mode == .test { controller.webView?.reload() } else { controller.extract(fallbackTitle: title) }
@@ -140,13 +135,13 @@ struct TestWebView: View {
             }
             .overlay(alignment: .bottom) {
                 if let toast {
-                    Text(toast).font(.meshLabel).padding(.horizontal, 18).padding(.vertical, 12)
+                    Text(toast).font(.subheadline.weight(.medium)).padding(.horizontal, 18).padding(.vertical, 12)
                         .glassEffect(.regular, in: Capsule()).padding(.bottom, 30)
                         .task { try? await Task.sleep(for: .seconds(2.5)); self.toast = nil }
                 }
             }
             .overlay(alignment: .top) {
-                if controller.progress < 1 && mode == .test { ProgressView(value: controller.progress).tint(c.primary) }
+                if controller.progress < 1 && mode == .test { ProgressView(value: controller.progress) }
             }
             .onChange(of: mode) { if mode == .tasks { controller.extract(fallbackTitle: title) } }
         }
@@ -154,43 +149,31 @@ struct TestWebView: View {
 }
 
 struct CdzTasksList: View {
-    @Environment(\.mesh) private var c
     let controller: WebController
     @Binding var toast: String?
 
     var body: some View {
         let p = controller.payload
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                if controller.extracting && p == nil {
-                    ProgressView("Достаю задания…").frame(maxWidth: .infinity).padding(40)
-                } else if let p, !(p.tasks.isEmpty && p.rawText.isEmpty) {
-                    actions(p)
-                    ForEach(p.tasks) { t in CdzTaskCard(task: t, images: p.images) { copy(t.plain(images: p.images), "Задание \(t.number) скопировано") } }
-                    if p.tasks.isEmpty {
-                        Text(p.rawText).font(.meshBody).textSelection(.enabled).padding(18).meshGlass(in: M3.card)
+        List {
+            if controller.extracting && p == nil {
+                HStack { Spacer(); ProgressView("Достаю задания…"); Spacer() }.listRowBackground(Color.clear)
+            } else if let p, !(p.tasks.isEmpty && p.rawText.isEmpty) {
+                Section {
+                    Button { copy(p.allText(), "Скопировано заданий: \(max(p.tasks.count, 1))") } label: {
+                        Label("Скопировать всё", systemImage: "doc.on.doc")
                     }
-                } else {
-                    EmptyStateView(icon: "doc.text.magnifyingglass", title: controller.error ?? "Задания не найдены",
-                                   subtitle: "Откройте тест на вкладке «Тест», дождитесь загрузки вопросов и вернитесь сюда")
-                }
+                    ShareLink(item: p.aiPrompt(), preview: SharePreview("Задания ЦДЗ для ИИ")) {
+                        Label("Решить с ИИ", systemImage: "sparkles")
+                    }
+                } footer: { Text("«Решить с ИИ» открывает меню «Поделиться» с готовым запросом — выберите ChatGPT, Claude или другое приложение.") }
+                ForEach(p.tasks) { t in CdzTaskSection(task: t, images: p.images) { copy(t.plain(images: p.images), "Задание \(t.number) скопировано") } }
+                if p.tasks.isEmpty { Section("Текст страницы") { Text(p.rawText).textSelection(.enabled) } }
+            } else {
+                EmptyStateView(icon: "doc.text.magnifyingglass", title: controller.error ?? "Задания не найдены",
+                               subtitle: "Откройте тест на вкладке «Тест», дождитесь вопросов и вернитесь сюда")
+                    .listRowBackground(Color.clear)
             }
-            .padding(16).padding(.bottom, 40)
         }
-    }
-
-    private func actions(_ p: CdzPayload) -> some View {
-        HStack(spacing: 10) {
-            Button { copy(p.allText(), "Скопировано заданий: \(max(p.tasks.count, 1))") } label: {
-                Label("Копировать", systemImage: "doc.on.doc").lineLimit(1).frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.glass)
-            ShareLink(item: p.aiPrompt(), preview: SharePreview("Задания ЦДЗ для ИИ")) {
-                Label("Решить с ИИ", systemImage: "sparkles").lineLimit(1).frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.glassProminent).tint(c.primary)
-        }
-        .controlSize(.large)
     }
 
     private func copy(_ s: String, _ msg: String) {
@@ -199,62 +182,47 @@ struct CdzTasksList: View {
     }
 }
 
-struct CdzTaskCard: View {
-    @Environment(\.mesh) private var c
+struct CdzTaskSection: View {
     let task: CdzTask
     let images: [String: String]
     var onCopy: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Text(task.number).font(.system(size: 15, weight: .bold, design: .rounded))
-                    .frame(width: 36, height: 36).meshGlass(c.primary.opacity(0.35), in: Circle())
-                Pill(text: task.typeTitle)
-                Spacer()
-                Button(action: onCopy) { Image(systemName: "doc.on.doc").font(.system(size: 16, weight: .semibold)) }
-                    .buttonStyle(.glass).buttonBorderShape(.circle)
-            }
-            if !task.group.isEmpty { Text(task.group).font(.meshCaption).foregroundStyle(c.onSurfaceVariant) }
-            if !task.text.isEmpty {
-                Text(task.text).font(.meshBody).foregroundStyle(c.onSurface).textSelection(.enabled)
-            }
-            ForEach(task.imageTags, id: \.self) { tag in image(tag) }
-            if !task.table.isEmpty {
-                Text(task.table).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
-                    .padding(12).meshGlass(c.surfaceContainerHighest.opacity(0.35), in: M3.inner)
-            }
-            ForEach(Array(task.options.enumerated()), id: \.offset) { i, o in optionRow(CdzTask.letter(i), o) }
-            if !task.matchLeft.isEmpty {
+        Section {
+            if !task.text.isEmpty { Text(task.text).textSelection(.enabled) }
+            ForEach(task.imageTags, id: \.self) { image($0) }
+            if !task.table.isEmpty { Text(task.table).font(.system(.callout, design: .monospaced)).textSelection(.enabled) }
+            ForEach(Array(task.options.enumerated()), id: \.offset) { i, o in
                 HStack(alignment: .top, spacing: 10) {
+                    Text(CdzTask.letter(i)).font(.body.weight(.semibold)).foregroundStyle(.tint).frame(width: 20)
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !o.text.isEmpty { Text(o.text).textSelection(.enabled) }
+                        if !o.imageTag.isEmpty { image(o.imageTag) }
+                    }
+                }
+            }
+            if !task.matchLeft.isEmpty {
+                HStack(alignment: .top, spacing: 12) {
                     column(task.matchLeftLabel, task.matchLeft, numbered: true)
                     column(task.matchRightLabel, task.matchRight, numbered: false)
                 }
             }
-        }
-        .padding(18)
-        .meshGlass(in: M3.card)
-    }
-
-    private func optionRow(_ label: String, _ o: CdzTask.Option) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Text(label).font(.meshLabel).frame(width: 28, height: 28).meshGlass(c.primaryContainer.opacity(0.6), in: Circle())
-            VStack(alignment: .leading, spacing: 6) {
-                if !o.text.isEmpty { Text(o.text).font(.meshBody).textSelection(.enabled) }
-                if !o.imageTag.isEmpty { image(o.imageTag) }
+        } header: {
+            HStack {
+                Text("Задание \(task.number) · \(task.typeTitle)")
+                Spacer()
+                Button("Копировать", systemImage: "doc.on.doc", action: onCopy).labelStyle(.iconOnly).textCase(nil)
             }
-            Spacer(minLength: 0)
+        } footer: {
+            if !task.group.isEmpty { Text(task.group) }
         }
-        .padding(10).meshGlass(c.surfaceContainerHighest.opacity(0.3), in: M3.inner)
     }
 
     private func column(_ title: String, _ items: [CdzTask.Option], numbered: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.meshLabel).foregroundStyle(c.onSurfaceVariant)
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
             ForEach(Array(items.enumerated()), id: \.offset) { i, o in
-                Text("\(numbered ? "\(i + 1)" : CdzTask.letter(i))) \(o.text)").font(.meshCaption).textSelection(.enabled)
-                    .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                    .meshGlass(c.surfaceContainerHighest.opacity(0.3), in: M3.badge)
+                Text("\(numbered ? "\(i + 1)" : CdzTask.letter(i))) \(o.text)").font(.subheadline).textSelection(.enabled)
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -262,9 +230,8 @@ struct CdzTaskCard: View {
 
     @ViewBuilder private func image(_ tag: String) -> some View {
         if let s = images[tag], let url = URL(string: s) {
-            AsyncImage(url: url) { img in img.resizable().scaledToFit() } placeholder: { ProgressView() }
+            AsyncImage(url: url) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }
                 .frame(maxWidth: .infinity, maxHeight: 260)
-                .clipShape(M3.inner)
                 .contextMenu { Button("Скопировать ссылку", systemImage: "link") { UIPasteboard.general.string = s } }
         }
     }
