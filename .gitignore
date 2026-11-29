@@ -19,3 +19,7 @@ promo_*/
 *.keystore
 *.jks
 keystore.properties
+graphify-out/
+xcuserdata/
+*.xcuserstate
+DerivedData/
