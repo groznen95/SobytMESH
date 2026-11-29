@@ -45,6 +45,7 @@ struct MenuSheet: View {
                     NavigationLink { RatingScreen() } label: { Label("Рейтинг", systemImage: "trophy.fill") }
                     NavigationLink { GiftsScreen() } label: { Label("Награды и задания", systemImage: "star.circle.fill") }
                     NavigationLink { PortfolioScreen() } label: { Label("Портфолио и ГИА", systemImage: "medal.fill") }
+                    NavigationLink { ClassmatesScreen() } label: { Label("Одноклассники", systemImage: "person.3.fill") }
                     NavigationLink { AttendanceScreen() } label: { Label("Посещения", systemImage: "door.left.hand.open") }
                     NavigationLink { MealsScreen() } label: { Label("Питание", systemImage: "fork.knife") }
                 }

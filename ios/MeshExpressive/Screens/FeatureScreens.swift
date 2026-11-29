@@ -2,7 +2,7 @@ import SwiftUI
 
 // Дополнительные разделы из бокового меню. Порт AttendanceScreen.kt, MealsScreen.kt, RatingScreen.kt,
 // GiftsScreen.kt, PortfolioScreen.kt (+ ГИА из ExamsScreen.kt).
-// Не портировано намеренно: раскрытие анонимного рейтинга, «Одноклассники», отправка подарков, опросы об учителях.
+// Не портировано намеренно: раскрытие анонимного рейтинга и «инспектор» ID одноклассников, отправка подарков, опросы об учителях.
 
 /// Общая оболочка раздела: фон со стеклом, загрузка, ошибка, pull-to-refresh.
 struct FeaturePage<Content: View>: View {
@@ -297,5 +297,45 @@ struct PortfolioScreen: View {
             Spacer(minLength: 0)
         }
         .padding(14).meshGlass(in: M3.sheetCard)
+    }
+}
+
+// MARK: - Одноклассники (только список класса, без ID и без связи с рейтингом)
+
+struct ClassmatesScreen: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.mesh) private var c
+    @State private var list: [Classmate] = []
+    @State private var query = ""
+
+    private var filtered: [Classmate] {
+        let l = list.sorted { $0.name < $1.name }
+        return query.isEmpty ? l : l.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+
+    var body: some View {
+        FeaturePage(title: "Одноклассники", load: {
+            list = try await MeshAPI.shared.classmates(classUid: store.student.classUid)
+        }) {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").foregroundStyle(c.onSurfaceVariant)
+                TextField("Поиск одноклассника", text: $query).textInputAutocapitalization(.words)
+            }
+            .padding(14).meshGlass(in: Capsule())
+            SectionHeader(title: store.student.className.isEmpty ? "Класс" : store.student.className,
+                          subtitle: ruPlural(list.count, "ученик", "ученика", "учеников"))
+            ForEach(filtered) { m in
+                let me = m.isSame(firstName: store.student.firstName, lastName: store.student.lastName)
+                HStack(spacing: 14) {
+                    AvatarView(url: me ? store.student.avatarURL : nil, initials: m.initials, size: 44)
+                    Text(m.name).font(.meshTitleSmall)
+                    Spacer()
+                    if m.isBirthdayToday == true { Pill(text: "День рождения", background: c.tertiaryContainer, icon: "birthday.cake.fill") }
+                    if me { Pill(text: "Вы") }
+                }
+                .padding(12)
+                .meshGlass(me ? c.primaryContainer.opacity(0.6) : nil, in: M3.sheetCard)
+            }
+        }
     }
 }

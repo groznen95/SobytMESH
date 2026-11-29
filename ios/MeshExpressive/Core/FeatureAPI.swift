@@ -70,8 +70,31 @@ struct GovExam: Codable, Hashable, Identifiable {
     let normalizedMarkValue: String?; let primaryMarkValue: Int?; let primaryMarkBasis: Int?; let percentMarkValue: Double?
 }
 
+/// Участник класса из api/gamification/v1/persons/search (как список для подарков в официальном приложении).
+struct Classmate: Codable, Hashable, Identifiable {
+    let id: Int64?; let firstName: String?; let lastName: String?; let isBirthdayToday: Bool?
+    /// Сервер отдаёт фамилию одной буквой: показываем «Имя Ф.».
+    var name: String {
+        let l = lastName ?? ""
+        return "\(firstName ?? "") \(l.count == 1 ? l + "." : l)".trimmingCharacters(in: .whitespaces)
+    }
+    func isSame(firstName f: String, lastName l: String) -> Bool {
+        firstName == f && !(lastName ?? "").isEmpty && l.hasPrefix(lastName ?? "")
+    }
+    var initials: String { "\(firstName?.prefix(1) ?? "")\(lastName?.prefix(1) ?? "")".uppercased() }
+}
+
 extension MeshAPI {
     private static let school = "https://school.mos.ru/"
+
+    func classmates(classUid: String) async throws -> [Classmate] {
+        let body = try JSONSerialization.data(withJSONObject: [
+            "filters": ["classUid": classUid], "sorting": ["orderBy": "lastName", "direction": "ASC"],
+        ])
+        let data = try await raw(Self.school + "api/gamification/v1/persons/search", method: "POST",
+                                 body: body, contentType: "application/json")
+        return try jsonDecoder.decode([Classmate].self, from: data)
+    }
 
     /// Проходы через турникеты. Сервер принимает период не больше 7 дней — запрашиваем кусками (как Android).
     func visits(personGuid: String, from: Date, to: Date) async throws -> [VisitsResponse.Day] {

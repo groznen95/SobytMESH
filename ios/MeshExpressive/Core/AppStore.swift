@@ -13,6 +13,7 @@ final class AppStore {
         var schoolName = ""
         var avatarURL: URL?
         var classUnitId: Int64 = 0
+        var classUid = ""
         var initials: String { "\(firstName.prefix(1))\(lastName.prefix(1))".uppercased() }
     }
 
@@ -82,6 +83,7 @@ final class AppStore {
                           lastName: c.lastName ?? "", className: c.className ?? "",
                           schoolName: c.school?.shortName ?? c.school?.name ?? "")
         student.classUnitId = c.classUnitId ?? 0
+        student.classUid = c.classUid ?? ""
         student.avatarURL = try? await api.avatarURL(personGuid: student.personGuid)
         session.cache(student, key: "student")
     }

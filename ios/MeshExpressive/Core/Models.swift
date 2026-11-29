@@ -12,6 +12,7 @@ struct ProfileResponse: Codable {
         let middleName: String?
         let className: String?
         let classUnitId: Int64?
+        let classUid: String?
         let contingentGuid: String?
         let school: School?
     }
