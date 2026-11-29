@@ -36,7 +36,7 @@ struct HomeworkScreen: View {
                         Text(MeshDate.ru("EEEE, d MMMM").string(from: d).capitalized)
                             .font(.meshTitleSmall).foregroundStyle(c.onSurfaceVariant).padding(.top, 8)
                     }
-                    ForEach(grouped[key]!) { hw in HomeworkRow(hw: hw) }
+                    ForEach(grouped[key]!) { hw in HomeworkRow(hw: hw).meshScrollFade() }
                 }
             }
             .padding(.horizontal, 16).padding(.bottom, 110)
@@ -69,7 +69,10 @@ struct HomeworkRow: View {
             .buttonStyle(.plain)
             .sensoryFeedback(.success, trigger: hw.isDone)
             VStack(alignment: .leading, spacing: 6) {
-                Text(hw.subjectName ?? "").font(.meshTitleSmall).foregroundStyle(c.onSurface)
+                HStack(spacing: 8) {
+                    SubjectBadge(name: hw.subjectName, size: 28)
+                    Text(hw.subjectName ?? "").font(.meshTitleSmall).foregroundStyle(c.onSurface)
+                }
                 Text(LocalizedStringKey(hw.description ?? "")).font(.meshBody).foregroundStyle(c.onSurfaceVariant)
                     .lineLimit(expanded ? nil : 3)
                     .strikethrough(hw.isDone == true, color: c.outline)

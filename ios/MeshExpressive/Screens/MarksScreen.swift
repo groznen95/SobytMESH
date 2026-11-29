@@ -43,6 +43,7 @@ struct MarksScreen: View {
                     ForEach(store.subjects) { s in
                         SubjectCard(subject: s, period: summary(s), marks: marks(s), onMark: { openMark = $0 },
                                     onCalc: { calcSubject = s })
+                            .meshScrollFade()
                     }
                 } else {
                     datesList
@@ -109,6 +110,7 @@ struct SubjectCard: View {
         let avg = weightedAverage(marks.map { (value: $0.value, weight: $0.weight) })
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 10) {
+                SubjectBadge(name: subject.subjectName, size: 42)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(subject.subjectName ?? "").font(.meshTitle).foregroundStyle(c.onSurface)
                     Text("\(ruPlural(marks.count, "оценка", "оценки", "оценок"))\(period?.fixedValue != nil ? " • Итоговая оценка выставлена" : "")")

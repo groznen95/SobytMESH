@@ -23,7 +23,7 @@ struct ScheduleScreen: View {
                     EmptyStateView(icon: "calendar.badge.checkmark", title: "Нет уроков", subtitle: "В этот день занятий нет")
                 } else {
                     ForEach(Array(lessons.enumerated()), id: \.element) { i, l in
-                        LessonCard(index: i + 1, lesson: l).onTapGesture { openLesson = l }
+                        LessonCard(index: i + 1, lesson: l).onTapGesture { openLesson = l }.meshScrollFade()
                             .transition(.asymmetric(insertion: .push(from: .trailing), removal: .opacity))
                     }
                 }

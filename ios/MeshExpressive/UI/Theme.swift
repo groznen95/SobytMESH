@@ -120,3 +120,68 @@ extension Font {
     static let meshLabel = Font.system(size: 14, weight: .semibold, design: .rounded)
     static let meshCaption = Font.system(size: 13, weight: .regular, design: .rounded)
 }
+
+// MARK: - Subject style (иконка + цвет предмета)
+
+struct SubjectStyle {
+    let icon: String
+    let color: Color
+
+    static func of(_ name: String?) -> SubjectStyle {
+        let n = (name ?? "").lowercased()
+        let table: [([String], String)] = [
+            (["вероятн", "статист"], "chart.bar.fill"),
+            (["алгебр", "математ"], "function"),
+            (["геометр"], "triangle.fill"),
+            (["физическ", "физкульт"], "figure.run"),
+            (["физик"], "atom"),
+            (["хими"], "flask.fill"),
+            (["биолог"], "leaf.fill"),
+            (["русск"], "character.book.closed.fill"),
+            (["литерат", "чтени"], "book.fill"),
+            (["англ", "иностр", "немец", "франц", "english"], "globe"),
+            (["истор"], "building.columns.fill"),
+            (["обществ", "право"], "person.2.fill"),
+            (["географ"], "globe.europe.africa.fill"),
+            (["информат", "программ"], "laptopcomputer"),
+            (["музык"], "music.note"),
+            (["изобраз", "изо", "искусств"], "paintpalette.fill"),
+            (["обж", "обзр", "безопасн"], "cross.case.fill"),
+            (["технолог", "труд"], "hammer.fill"),
+            (["разговор"], "bubble.left.and.bubble.right.fill"),
+            (["проект"], "lightbulb.fill"),
+        ]
+        let icon = table.first { keys, _ in keys.contains { n.contains($0) } }?.1 ?? "book.closed.fill"
+        // Стабильный оттенок по названию (без зависимости от hashValue, который меняется между запусками).
+        let seed = n.unicodeScalars.reduce(UInt32(5381)) { ($0 &* 33) &+ $1.value }
+        let hue = Double(seed % 360) / 360
+        return SubjectStyle(icon: icon, color: Color(hue: hue, saturation: 0.55, brightness: 0.9))
+    }
+}
+
+/// Значок предмета на стекле с оттенком предмета.
+struct SubjectBadge: View {
+    let name: String?
+    var size: CGFloat = 44
+    var body: some View {
+        let s = SubjectStyle.of(name)
+        Image(systemName: s.icon)
+            .font(.system(size: size * 0.42, weight: .semibold))
+            .symbolRenderingMode(.hierarchical)
+            .foregroundStyle(s.color)
+            .frame(width: size, height: size)
+            .glassEffect(.regular.tint(s.color.opacity(0.25)), in: RoundedRectangle(cornerRadius: size * 0.32, style: .continuous))
+    }
+}
+
+extension View {
+    /// Мягкое появление карточек у краёв прокрутки.
+    func meshScrollFade() -> some View {
+        scrollTransition(.interactive, axis: .vertical) { content, phase in
+            content
+                .opacity(phase.isIdentity ? 1 : 0.55)
+                .scaleEffect(phase.isIdentity ? 1 : 0.94)
+                .blur(radius: phase.isIdentity ? 0 : 1.5)
+        }
+    }
+}

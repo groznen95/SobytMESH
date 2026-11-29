@@ -7,12 +7,14 @@ struct LessonCard: View {
     let index: Int
     let lesson: EventItem
     var body: some View {
-        ExpressiveCard {
+        ExpressiveCard(tint: SubjectStyle.of(lesson.subjectName).color.opacity(0.10)) {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 12) {
-                    Text("\(index)").font(.system(size: 15, weight: .bold, design: .rounded))
-                        .frame(width: 36, height: 36).meshGlass(c.primary.opacity(0.2), in: Circle())
-                        .foregroundStyle(c.onSurface)
+                    SubjectBadge(name: lesson.subjectName, size: 40)
+                        .overlay(alignment: .bottomTrailing) {
+                            Text("\(index)").font(.system(size: 11, weight: .heavy, design: .rounded))
+                                .frame(width: 18, height: 18).background(c.surface, in: Circle()).offset(x: 4, y: 4)
+                        }
                     Text(timeLine).font(.meshLabel).foregroundStyle(c.onSurfaceVariant).lineLimit(1)
                     Spacer(minLength: 4)
                     if let m = lesson.marks?.first, let v = m.value {
@@ -53,6 +55,7 @@ struct DashboardScreen: View {
             VStack(spacing: 16) {
                 if store.isDemo { demoBanner }
                 greeting
+                NowLessonCard()
                 HStack(spacing: 12) {
                     statCard(title: "Ср. балл", value: store.overallAverage.map { $0.formatted(.number.precision(.fractionLength(2))) } ?? "—",
                              subtitle: "Текущий период", icon: "chart.line.uptrend.xyaxis", valueColor: c.success)
@@ -69,7 +72,7 @@ struct DashboardScreen: View {
                     EmptyStateView(icon: "sun.max.fill", title: "Уроков нет", subtitle: "Можно отдохнуть")
                 } else {
                     ForEach(Array(lessons.enumerated()), id: \.element) { i, l in
-                        LessonCard(index: i + 1, lesson: l).onTapGesture { openLesson = l }
+                        LessonCard(index: i + 1, lesson: l).onTapGesture { openLesson = l }.meshScrollFade()
                     }
                 }
             }
@@ -129,5 +132,53 @@ struct DashboardScreen: View {
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .meshGlass(in: M3.card)
+    }
+}
+
+/// «Сейчас идёт» / «Дальше»: текущий или ближайший урок сегодня с прогрессом.
+struct NowLessonCard: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.mesh) private var c
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { ctx in
+            let now = ctx.date
+            let today = store.lessons(on: Calendar.current.startOfDay(for: now)).filter { $0.cancelled != true }
+            let current = today.first { l in
+                guard let a = MeshDate.parse(l.startAt), let b = MeshDate.parse(l.finishAt) else { return false }
+                return a <= now && now <= b
+            }
+            let next = today.first { (MeshDate.parse($0.startAt) ?? .distantPast) > now }
+            if let l = current ?? next, let a = MeshDate.parse(l.startAt), let b = MeshDate.parse(l.finishAt) {
+                let live = current != nil
+                let style = SubjectStyle.of(l.subjectName)
+                HStack(spacing: 16) {
+                    ZStack {
+                        Circle().stroke(style.color.opacity(0.25), lineWidth: 6)
+                        Circle().trim(from: 0, to: live ? max(0.02, now.timeIntervalSince(a) / b.timeIntervalSince(a)) : 0)
+                            .stroke(style.color, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                        Image(systemName: style.icon).font(.system(size: 22, weight: .semibold)).foregroundStyle(style.color)
+                    }
+                    .frame(width: 62, height: 62)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(live ? "Сейчас идёт" : "Дальше").font(.meshLabel).foregroundStyle(style.color)
+                        Text(l.subjectName ?? "Урок").font(.meshTitle).foregroundStyle(c.onSurface).lineLimit(1)
+                        Text(live ? "до конца \(minutes(b.timeIntervalSince(now)))" : "через \(minutes(a.timeIntervalSince(now)))" +
+                             (l.roomNumber.map { " • каб. \($0)" } ?? ""))
+                            .font(.meshCaption).foregroundStyle(c.onSurfaceVariant)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(18)
+                .meshGlass(style.color.opacity(0.18), in: M3.card)
+                .transition(.scale.combined(with: .opacity))
+            }
+        }
+    }
+
+    private func minutes(_ t: TimeInterval) -> String {
+        let m = max(0, Int(t / 60))
+        return m >= 60 ? "\(m / 60) ч \(m % 60) мин" : "\(m) мин"
     }
 }
