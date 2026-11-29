@@ -131,9 +131,13 @@ struct RatingScreen: View {
     @Environment(\.mesh) private var c
     @State private var short: RatingShort?
     @State private var rank: [ClassRankItem] = []
+    @State private var stars: [StarRatingItem] = []
+    enum Mode: String, CaseIterable { case marks = "Успеваемость", stars = "Звёзды" }
+    @State private var mode: Mode = .marks
 
     var body: some View {
         FeaturePage(title: "Рейтинг", load: {
+            stars = (try? await MeshAPI.shared.starRating(classUid: store.student.classUid)) ?? []
             let p = store.currentPeriod
             short = try? await MeshAPI.shared.ratingShort(personGuid: store.student.personGuid,
                                                           from: p?.begin ?? Date().addingTimeInterval(-60 * 86400), to: Date())
@@ -146,7 +150,35 @@ struct RatingScreen: View {
                     stat("В параллели", "\(p)", "из \(short?.totalInParallel ?? 0)", "person.3.fill")
                 }
             }
-            SectionHeader(title: "Класс", subtitle: "Одноклассники анонимны")
+            ConnectedButtonGroup(options: Mode.allCases, selection: $mode, label: { $0.rawValue },
+                                 icon: { $0 == .marks ? "chart.bar.fill" : "star.fill" })
+                .frame(maxWidth: .infinity)
+            if mode == .stars { starList } else { marksList }
+        }
+    }
+
+    /// Рейтинг по звёздам: сервер отдаёт его с именами (фамилия — одной буквой), как в официальном приложении.
+    @ViewBuilder private var starList: some View {
+        SectionHeader(title: "Звёзды", subtitle: "Потрачено звёзд в магазине наград")
+        if stars.isEmpty { EmptyStateView(icon: "star", title: "Рейтинг пуст") }
+        ForEach(stars) { r in
+            let m = r.asClassmate
+            let mine = m.isSame(firstName: store.student.firstName, lastName: store.student.lastName)
+            HStack(spacing: 14) {
+                Text("\(r.rating ?? 0)").font(.system(size: 17, weight: .bold, design: .rounded))
+                    .frame(width: 40, height: 40).meshGlass((mine ? c.primary : c.surfaceContainerHighest).opacity(0.5), in: Circle())
+                Text(mine ? "\(m.name) (Вы)" : m.name).font(.meshTitleSmall)
+                Spacer()
+                Pill(text: "\(r.spentPoints ?? 0)", icon: "star.fill")
+            }
+            .padding(12)
+            .meshGlass(mine ? c.primaryContainer.opacity(0.6) : nil, in: M3.sheetCard)
+        }
+    }
+
+    /// Рейтинг успеваемости МЭШ анонимен: имена к нему не привязываем.
+    @ViewBuilder private var marksList: some View {
+            SectionHeader(title: "Класс", subtitle: "МЭШ показывает этот рейтинг анонимно")
             ForEach(rank) { r in
                 let mine = r.personId == store.student.personGuid
                 HStack(spacing: 14) {
@@ -159,7 +191,6 @@ struct RatingScreen: View {
                 .padding(12)
                 .meshGlass(mine ? c.primaryContainer.opacity(0.6) : nil, in: M3.sheetCard)
             }
-        }
     }
 
     private func stat(_ t: String, _ v: String, _ sub: String, _ icon: String) -> some View {

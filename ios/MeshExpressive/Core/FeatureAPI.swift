@@ -70,6 +70,13 @@ struct GovExam: Codable, Hashable, Identifiable {
     let normalizedMarkValue: String?; let primaryMarkValue: Int?; let primaryMarkBasis: Int?; let percentMarkValue: Double?
 }
 
+struct StarRatingResponse: Codable { let content: [StarRatingItem]? }
+struct StarRatingItem: Codable, Hashable, Identifiable {
+    var id: String { "\(rating ?? 0)-\(firstName ?? "")-\(lastName ?? "")" }
+    let rating: Int?; let spentPoints: Int?; let firstName: String?; let lastName: String?
+    var asClassmate: Classmate { Classmate(id: nil, firstName: firstName, lastName: lastName, isBirthdayToday: nil) }
+}
+
 /// Участник класса из api/gamification/v1/persons/search (как список для подарков в официальном приложении).
 struct Classmate: Codable, Hashable, Identifiable {
     let id: Int64?; let firstName: String?; let lastName: String?; let isBirthdayToday: Bool?
@@ -86,6 +93,17 @@ struct Classmate: Codable, Hashable, Identifiable {
 
 extension MeshAPI {
     private static let school = "https://school.mos.ru/"
+
+    /// Рейтинг по звёздам (api/gamification/v1/persons/rating) — в официальном приложении он показывается с именами.
+    func starRating(classUid: String) async throws -> [StarRatingItem] {
+        let body = try JSONSerialization.data(withJSONObject: [
+            "filters": ["classUid": classUid], "pagination": ["pageNumber": 1, "pageSize": 999],
+            "sorting": ["orderBy": "rating", "direction": "ASC"],
+        ])
+        let data = try await raw(Self.school + "api/gamification/v1/persons/rating", method: "POST",
+                                 body: body, contentType: "application/json")
+        return try jsonDecoder.decode(StarRatingResponse.self, from: data).content ?? []
+    }
 
     func classmates(classUid: String) async throws -> [Classmate] {
         let body = try JSONSerialization.data(withJSONObject: [

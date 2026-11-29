@@ -65,15 +65,15 @@ struct AvatarView: View {
     var size: CGFloat = 44
     var body: some View {
         ZStack {
-            CookieShape().fill(c.primaryContainer)
+            Circle().fill(c.primaryContainer)
             Text(initials).font(.system(size: size * 0.36, weight: .bold, design: .rounded)).foregroundStyle(c.onPrimaryContainer)
             if let url {
                 AsyncImage(url: url) { img in img.resizable().scaledToFill() } placeholder: { Color.clear }
-                    .frame(width: size, height: size).clipShape(CookieShape())
+                    .frame(width: size, height: size).clipShape(Circle())
             }
         }
         .frame(width: size, height: size)
-        .overlay(CookieShape().stroke(.white.opacity(0.25), lineWidth: 1))
+        .overlay(Circle().stroke(.white.opacity(0.25), lineWidth: 1))
     }
 }
 
@@ -241,7 +241,7 @@ struct EmptyStateView: View {
         VStack(spacing: 12) {
             Image(systemName: icon).font(.system(size: 40, weight: .semibold)).foregroundStyle(c.primary)
                 .symbolRenderingMode(.hierarchical)
-                .frame(width: 88, height: 88).meshGlass(c.primaryContainer.opacity(0.5), in: CookieShape(lobes: 7))
+                .frame(width: 88, height: 88).meshGlass(c.primaryContainer.opacity(0.5), in: Circle())
             Text(title).font(.meshTitleSmall).foregroundStyle(c.onSurface)
             if let subtitle { Text(subtitle).font(.meshCaption).foregroundStyle(c.onSurfaceVariant).multilineTextAlignment(.center) }
         }
