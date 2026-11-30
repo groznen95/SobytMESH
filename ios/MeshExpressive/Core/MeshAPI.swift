@@ -116,10 +116,11 @@ final class MeshAPI {
     func uploadHomeworkAttachment(_ id: Int64, fileName: String, mime: String, data: Data) async throws {
         let boundary = "Boundary-\(UUID().uuidString)"
         var body = Data()
-        body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(fileName)\"\r\nContent-Type: \(mime)\r\n\r\n".data(using: .utf8)!)
+        body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"multipartFile\"; filename=\"\(fileName)\"\r\nContent-Type: \(mime)\r\n\r\n".data(using: .utf8)!)
         body.append(data)
         body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
-        _ = try await raw(Self.familyMobile + "homeworks/\(id)/attachment", method: "POST", body: body,
+        // Как в Android: поле multipartFile и ?type=lesson.
+        _ = try await raw(Self.familyMobile + "homeworks/\(id)/attachment", method: "POST", query: ["type": "lesson"], body: body,
                           contentType: "multipart/form-data; boundary=\(boundary)")
     }
 

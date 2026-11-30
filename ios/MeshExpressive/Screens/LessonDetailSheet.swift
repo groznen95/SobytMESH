@@ -12,6 +12,16 @@ struct LessonDetailSheet: View {
     @State private var openTest: (title: String, url: URL)?
     @State private var photo: PhotosPickerItem?
     @State private var status: String?
+    @State private var uploading = false
+    @State private var uploaded = false
+
+    /// ID записи ДЗ ученика: из деталей урока, иначе из списка ДЗ на этот день по предмету.
+    private var homeworkEntryId: Int64? {
+        if let id = detail?.lessonHomeworks?.compactMap(\.homeworkEntryStudentId).first { return id }
+        let day = String((lesson.startAt ?? "").prefix(10))
+        return store.homeworks.first { ($0.date ?? "").hasPrefix(day) && ($0.subjectId == lesson.subjectId || $0.subjectName == lesson.subjectName) }?
+            .homeworkEntryStudentId
+    }
     @State private var resolved: [String: LessonDetail.Material] = [:]
 
     var body: some View {
@@ -43,14 +53,28 @@ struct LessonDetailSheet: View {
                     Text("Материалы и тесты").font(.meshTitleSmall).padding(.top, 6)
                     ForEach(materials, id: \.self) { m in materialRow(m) }
                 }
-                if let hwId = detail?.lessonHomeworks?.first?.homeworkEntryStudentId {
+                if let hwId = homeworkEntryId {
                     PhotosPicker(selection: $photo, matching: .images) {
-                        Label("Прикрепить фото работы", systemImage: "photo.badge.plus").frame(maxWidth: .infinity)
+                        HStack(spacing: 12) {
+                            Group {
+                                if uploading { ProgressView() }
+                                else { Image(systemName: uploaded ? "checkmark" : "photo.badge.plus").font(.system(size: 18, weight: .semibold)) }
+                            }
+                            .frame(width: 40, height: 40).meshGlass(c.primaryContainer.opacity(0.8), in: M3.badge).foregroundStyle(c.onPrimaryContainer)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Прикрепить фото работы").font(.meshTitleSmall).foregroundStyle(c.onSurface)
+                                Text(status ?? "Выбрать из галереи").font(.meshCaption).foregroundStyle(c.onSurfaceVariant)
+                                    .multilineTextAlignment(.leading)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(c.onSurfaceVariant)
+                        }
+                        .padding(12).meshGlass(c.surfaceContainerHighest.opacity(0.35), in: M3.sheetCard)
                     }
-                    .buttonStyle(.glassProminent).tint(c.primary)
-                    .onChange(of: photo) { Task { await upload(hwId) } }
+                    .buttonStyle(.plain)
+                    .disabled(uploading)
+                    .onChange(of: photo) { if photo != nil { Task { await upload(hwId) } } }
                 }
-                if let status { Text(status).font(.meshCaption).foregroundStyle(c.onSurfaceVariant) }
             }
             .padding(24)
         }
@@ -120,13 +144,25 @@ struct LessonDetailSheet: View {
     }
 
     private func upload(_ hwId: Int64) async {
-        guard let photo, let data = try? await photo.loadTransferable(type: Data.self) else { return }
-        let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85) ?? data
+        defer { photo = nil; uploading = false } // сброс, чтобы можно было выбрать ещё одно фото
+        guard let photo, let data = try? await photo.loadTransferable(type: Data.self) else {
+            status = "Не удалось прочитать фото"; return
+        }
+        uploading = true
+        // Сжимаем до ~2000 px по длинной стороне: оригиналы с камеры сервер может отклонить по размеру.
+        var image = UIImage(data: data)
+        if let img = image, max(img.size.width, img.size.height) > 2000 {
+            let k = 2000 / max(img.size.width, img.size.height)
+            image = UIGraphicsImageRenderer(size: CGSize(width: img.size.width * k, height: img.size.height * k)).image { _ in
+                img.draw(in: CGRect(origin: .zero, size: CGSize(width: img.size.width * k, height: img.size.height * k)))
+            }
+        }
+        let jpeg = image?.jpegData(compressionQuality: 0.85) ?? data
         status = "Загрузка…"
         do {
             try await MeshAPI.shared.uploadHomeworkAttachment(hwId, fileName: "photo_\(Int(Date().timeIntervalSince1970)).jpg",
                                                               mime: "image/jpeg", data: jpeg)
-            status = "Фото прикреплено"
-        } catch { status = error.localizedDescription }
+            status = "Фото прикреплено"; uploaded = true
+        } catch { status = error.localizedDescription; uploaded = false }
     }
 }
