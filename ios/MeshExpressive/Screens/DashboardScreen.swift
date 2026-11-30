@@ -53,12 +53,12 @@ struct DashboardScreen: View {
             VStack(spacing: 16) {
                 if store.isDemo { demoBanner }
                 greeting
-                HStack(spacing: 12) {
+                GlassEffectContainer(spacing: 12) { HStack(spacing: 12) {
                     statCard(title: "Ср. балл", value: store.overallAverage.map { $0.formatted(.number.precision(.fractionLength(2))) } ?? "—",
-                             subtitle: "Текущий период", icon: "chart.line.uptrend.xyaxis", valueColor: c.success)
+                             subtitle: store.currentPeriod?.name ?? "Текущий период", icon: "chart.line.uptrend.xyaxis", valueColor: c.success)
                     statCard(title: "Москвёнок", value: store.mealsBalanceRub.map { $0.formatted(.currency(code: "RUB").locale(Locale(identifier: "ru_RU"))) } ?? "—",
                              subtitle: "Горячее питание", icon: "fork.knife", valueColor: c.onSurface)
-                }
+                } }
                 SectionHeader(title: "Расписание") {
                     ConnectedButtonGroup(options: [0, 1], selection: $day, label: { $0 == 0 ? "Сегодня" : "Завтра" })
                 }
@@ -112,7 +112,7 @@ struct DashboardScreen: View {
             Spacer(minLength: 0)
         }
         .padding(22)
-        .meshGlass(c.primary.opacity(0.45), in: M3.hero)
+        .liquidGlass(c.primary.opacity(0.35), in: M3.hero, interactive: true)
     }
 
     private func statCard(title: String, value: String, subtitle: String, icon: String, valueColor: Color) -> some View {
@@ -128,6 +128,6 @@ struct DashboardScreen: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .meshGlass(in: M3.card)
+        .liquidGlass(in: M3.card, interactive: true)
     }
 }

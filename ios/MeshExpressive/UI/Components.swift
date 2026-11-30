@@ -15,9 +15,9 @@ struct MeshSurface<S: Shape>: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background {
-                shape.fill(c.surfaceContainerLow)
+                shape.fill(c.surfaceContainerLow.opacity(0.78))
                     .overlay { if let tint { shape.fill(tint) } }
-                    .overlay { shape.stroke(c.outline.opacity(0.12), lineWidth: 0.5) }
+                    .overlay { shape.stroke(LinearGradient(colors: [.white.opacity(0.18), .white.opacity(0.03)], startPoint: .top, endPoint: .bottom), lineWidth: 0.8) }
             }
     }
 }
@@ -29,14 +29,32 @@ extension View {
     }
 }
 
-/// Фон приложения: статичный мягкий градиент (дешёвый, без блюра).
+/// Настоящее Liquid Glass — только для крупных одиночных элементов (шапки, герои, переключатели,
+/// карточки-статистики, док). В длинных списках остаются сплошные `meshGlass`: стекло на каждой
+/// строке заново размывает фон при прокрутке, отсюда и были тормоза.
+extension View {
+    func liquidGlass<S: Shape>(_ tint: Color? = nil, in shape: S, interactive: Bool = false) -> some View {
+        glassEffect(interactive ? Glass.regular.tint(tint).interactive() : Glass.regular.tint(tint), in: shape)
+    }
+}
+
+/// Фон приложения: статичный MeshGradient в цветах темы. Рисуется один раз и не двигается,
+/// поэтому дешёвый, но даёт стеклу что преломлять.
 struct MeshBackdrop: View {
     @Environment(\.mesh) private var c
     var body: some View {
-        LinearGradient(colors: [c.primaryContainer.opacity(0.35), c.surface, c.surface],
-                       startPoint: .top, endPoint: .center)
-            .background(c.surface)
-            .ignoresSafeArea()
+        MeshGradient(width: 3, height: 3, points: [
+            [0, 0], [0.5, 0], [1, 0],
+            [0, 0.45], [0.6, 0.35], [1, 0.5],
+            [0, 1], [0.5, 1], [1, 1],
+        ], colors: [
+            c.primary.opacity(0.85), c.primaryContainer.opacity(0.9), c.tertiaryContainer.opacity(0.9),
+            c.primaryContainer.opacity(0.55), c.surface, c.tertiaryContainer.opacity(0.45),
+            c.surface, c.primaryContainer.opacity(0.35), c.primary.opacity(0.4),
+        ])
+        .background(c.surface)
+        .drawingGroup()
+        .ignoresSafeArea()
     }
 }
 
@@ -153,7 +171,7 @@ struct ConnectedButtonGroup<T: Hashable>: View {
                 }
             }
             .padding(4)
-            .meshGlass(in: Capsule())
+            .liquidGlass(in: Capsule(), interactive: true)
         }
         .sensoryFeedback(.selection, trigger: selection)
     }
@@ -179,7 +197,7 @@ struct MeshTopBar: View {
             Spacer()
             Text(title).font(.meshTitle).foregroundStyle(c.onSurface).contentTransition(.opacity)
                 .padding(.horizontal, 18).padding(.vertical, 10)
-                .meshGlass(in: Capsule())
+                .liquidGlass(in: Capsule())
             Spacer()
             Button(action: onAvatar) { AvatarView(url: avatarURL, initials: initials, size: 46) }
                 .buttonStyle(.plain)

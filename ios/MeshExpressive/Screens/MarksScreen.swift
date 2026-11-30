@@ -69,7 +69,7 @@ struct MarksScreen: View {
             }
         }
         .padding(24).frame(maxWidth: .infinity, alignment: .leading)
-        .meshGlass(c.primary.opacity(0.45), in: M3.hero)
+        .liquidGlass(c.primary.opacity(0.35), in: M3.hero, interactive: true)
     }
 
     private var datesList: some View {
@@ -187,7 +187,6 @@ struct MarkDetailSheet: View {
             .padding(24)
         }
         .presentationDetents([.medium, .large])
-        .presentationBackground(.regularMaterial)
         .task {
             guard !store.isDemo, let id = mark.id else { return }
             details = try? await MeshAPI.shared.markDetails(markId: id, personGuid: store.student.personGuid)
@@ -243,7 +242,6 @@ struct MarkCalculatorSheet: View {
         }
         .padding(24)
         .presentationDetents([.medium])
-        .presentationBackground(.regularMaterial)
     }
 }
 

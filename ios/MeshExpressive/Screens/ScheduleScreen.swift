@@ -75,7 +75,7 @@ struct ScheduleScreen: View {
             }
         }
         .padding(16)
-        .meshGlass(in: M3.card)
+        .liquidGlass(in: M3.card)
     }
 
     private func shift(_ days: Int) {

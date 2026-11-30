@@ -102,7 +102,7 @@ struct MealsScreen: View {
                     .font(.meshDisplay).foregroundStyle(c.onPrimaryContainer)
             }
             .padding(24).frame(maxWidth: .infinity, alignment: .leading)
-            .meshGlass(c.primary.opacity(0.45), in: M3.hero)
+            .liquidGlass(c.primary.opacity(0.35), in: M3.hero, interactive: true)
             SectionHeader(title: "Покупки", subtitle: "за 60 дней")
             if orders.isEmpty { EmptyStateView(icon: "fork.knife", title: "Покупок нет") }
             ForEach(orders) { o in
@@ -231,7 +231,7 @@ struct GiftsScreen: View {
                     }
                 }
                 .padding(22).frame(maxWidth: .infinity, alignment: .leading)
-                .meshGlass(c.primary.opacity(0.45), in: M3.hero)
+                .liquidGlass(c.primary.opacity(0.35), in: M3.hero, interactive: true)
             }
             SectionHeader(title: "Задания", subtitle: ruPlural(works.count, "доступно", "доступно", "доступно"))
             if works.isEmpty { EmptyStateView(icon: "sparkles", title: "Нет доступных заданий") }
@@ -352,7 +352,7 @@ struct ClassmatesScreen: View {
                 Image(systemName: "magnifyingglass").foregroundStyle(c.onSurfaceVariant)
                 TextField("Поиск одноклассника", text: $query).textInputAutocapitalization(.words)
             }
-            .padding(14).meshGlass(in: Capsule())
+            .padding(14).liquidGlass(in: Capsule(), interactive: true)
             SectionHeader(title: store.student.className.isEmpty ? "Класс" : store.student.className,
                           subtitle: ruPlural(list.count, "ученик", "ученика", "учеников"))
             ForEach(filtered) { m in

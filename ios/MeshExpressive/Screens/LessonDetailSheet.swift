@@ -79,7 +79,6 @@ struct LessonDetailSheet: View {
             .padding(24)
         }
         .presentationDetents([.medium, .large])
-        .presentationBackground(.regularMaterial)
         .presentationCornerRadius(32)
         .task { await loadDetail() }
         .fullScreenCover(isPresented: Binding(get: { openTest != nil }, set: { if !$0 { openTest = nil } })) {
