@@ -26,6 +26,8 @@
             if (hasChallengeTasks(parsed)) {
                 window.__meshCapturedChallengeJson = parsed;
                 window.__meshCapturedChallengeUrl = u;
+                // iOS: тест часто живёт во вложенном фрейме — отдаём весь тест в приложение напрямую.
+                try { window.webkit.messageHandlers.cdzCapture.postMessage({ url: u, json: JSON.stringify(parsed) }); } catch (e) {}
             }
         } catch (e) {}
     }

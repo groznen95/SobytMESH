@@ -86,11 +86,18 @@ struct CdzPayload {
     var tasks: [CdzTask] = []
     var images: [String: String] = [:] // tag -> url
     var rawText = ""
+    /// true — задания взяты из ответа сервера со всем тестом, false — только из видимой страницы.
+    var wholeTest = false
+    /// Страницы партнёрского теста, собранные по мере пролистывания (у таких тестов нет общего JSON).
+    var pages: [String] = []
 
     func allText() -> String {
         var s = title.isEmpty ? "Задания ЦДЗ\n" : "Задания ЦДЗ: \(title)\n"
         s += tasks.map { "\n" + $0.plain(images: images) }.joined()
-        if tasks.isEmpty { s += "\n\(rawText)\n" }
+        if tasks.isEmpty {
+            let list = pages.isEmpty ? [rawText] : pages
+            s += list.enumerated().map { "\n--- Задание \($0.offset + 1) ---\n\($0.element)\n" }.joined()
+        }
         return s
     }
 
@@ -149,6 +156,13 @@ struct TestWebView: View {
                 if controller.progress < 1 && mode == .test { ProgressView(value: controller.progress).tint(c.primary) }
             }
             .onChange(of: mode) { if mode == .tasks { controller.extract(fallbackTitle: title) } }
+            // Пока открыт тест, тихо собираем каждую новую страницу вопроса (для партнёрских тестов).
+            .task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(3))
+                    if mode == .test && controller.progress >= 1 { controller.extract(fallbackTitle: title) }
+                }
+            }
         }
     }
 }
@@ -168,7 +182,13 @@ struct CdzTasksList: View {
                     actions(p)
                     ForEach(p.tasks) { t in CdzTaskCard(task: t, images: p.images) { copy(t.plain(images: p.images), "Задание \(t.number) скопировано") } }
                     if p.tasks.isEmpty {
-                        Text(p.rawText).font(.meshBody).textSelection(.enabled).padding(18).meshGlass(in: M3.card)
+                        ForEach(Array((p.pages.isEmpty ? [p.rawText] : p.pages).enumerated()), id: \.offset) { i, page in
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Задание \(i + 1)").font(.meshLabel).foregroundStyle(c.onSurfaceVariant)
+                                Text(page).font(.meshBody).textSelection(.enabled)
+                            }
+                            .padding(18).frame(maxWidth: .infinity, alignment: .leading).meshGlass(in: M3.card)
+                        }
                     }
                 } else {
                     EmptyStateView(icon: "doc.text.magnifyingglass", title: controller.error ?? "Задания не найдены",
@@ -180,9 +200,14 @@ struct CdzTasksList: View {
     }
 
     private func actions(_ p: CdzPayload) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+        Label(p.wholeTest ? "Весь тест: \(ruPlural(p.tasks.count, "задание", "задания", "заданий"))"
+                          : "Собрано \(ruPlural(max(p.pages.count, 1), "страница", "страницы", "страниц")) — пролистайте тест до конца на вкладке «Тест»",
+              systemImage: p.wholeTest ? "checkmark.circle.fill" : "exclamationmark.circle")
+            .font(.meshCaption).foregroundStyle(p.wholeTest ? c.success : .orange)
         HStack(spacing: 10) {
-            Button { copy(p.allText(), "Скопировано заданий: \(max(p.tasks.count, 1))") } label: {
-                Label("Копировать", systemImage: "doc.on.doc").lineLimit(1).frame(maxWidth: .infinity)
+            Button { copy(p.aiPrompt(), "Весь тест скопирован: \(ruPlural(max(p.tasks.count, 1), "задание", "задания", "заданий"))") } label: {
+                Label("Копировать всё", systemImage: "doc.on.doc").lineLimit(1).frame(maxWidth: .infinity)
             }
             .buttonStyle(.glass)
             ShareLink(item: p.aiPrompt(), preview: SharePreview("Задания ЦДЗ для ИИ")) {
@@ -191,6 +216,7 @@ struct CdzTasksList: View {
             .buttonStyle(.glassProminent).tint(c.primary)
         }
         .controlSize(.large)
+        }
     }
 
     private func copy(_ s: String, _ msg: String) {
@@ -281,6 +307,11 @@ final class WebController: NSObject, WKScriptMessageHandler {
     var error: String?
     private var pendingNonce: String?
     private var fallbackTitle = ""
+    /// Весь тест (challenge JSON), перехваченный в любом фрейме. Берём самый большой ответ —
+    /// это полный набор заданий, а не служебные запросы.
+    private(set) var capturedJSON: String?
+    /// Собранные страницы партнёрского теста (без дублей).
+    private(set) var collectedPages: [String] = []
 
     func extract(fallbackTitle: String) {
         guard let webView, let url = Bundle.main.url(forResource: "cdz_extract", withExtension: "js"),
@@ -290,10 +321,18 @@ final class WebController: NSObject, WKScriptMessageHandler {
         extracting = true
         error = nil
         self.fallbackTitle = fallbackTitle
-        webView.evaluateJavaScript(src.replacingOccurrences(of: "__NONCE__", with: "\"\(nonce)\""))
+        // Подкладываем перехваченный тест в главный фрейм: тогда скрипт разберёт ВСЕ задания теста,
+        // а не только видимую страницу.
+        let preload = capturedJSON.map { "window.__meshCapturedChallengeJson = \($0);\n" } ?? ""
+        webView.evaluateJavaScript(preload + src.replacingOccurrences(of: "__NONCE__", with: "\"\(nonce)\""))
     }
 
     func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "cdzCapture" {
+            if let body = message.body as? [String: Any], let json = body["json"] as? String,
+               json.count > (capturedJSON?.count ?? 0) { capturedJSON = json }
+            return
+        }
         guard let body = message.body as? [String: Any], let nonce = body["nonce"] as? String, nonce == pendingNonce else { return }
         pendingNonce = nil
         extracting = false
@@ -304,10 +343,20 @@ final class WebController: NSObject, WKScriptMessageHandler {
         var p = CdzPayload()
         p.title = (root["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackTitle
         p.tasks = (root["tasks"] as? [[String: Any]] ?? []).enumerated().map { CdzTask($0.element, index: $0.offset) }
+        p.wholeTest = (root["source"] as? String) == "api_intercept" && !p.tasks.isEmpty
         p.rawText = (root["rawText"] as? String ?? "").replacingOccurrences(of: "\\n\\s*\\n+", with: "\n", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         for img in root["images"] as? [[String: Any]] ?? [] {
             if let tag = img["tag"] as? String, let u = img["url"] as? String, !u.isEmpty { p.images[tag] = u }
+        }
+        if !p.wholeTest {
+            // Убираем таймер и кнопки, чтобы одна и та же страница не считалась новой.
+            let page = p.rawText.split(separator: "\n").map(String.init)
+                .filter { $0.range(of: #"^\s*\d{1,2}:\d{2}(:\d{2})?\s*$"#, options: .regularExpression) == nil }
+                .filter { !["Ответить", "Далее", "Назад", "Пропустить"].contains($0.trimmingCharacters(in: .whitespaces)) }
+                .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if page.count > 20, !collectedPages.contains(page) { collectedPages.append(page) }
+            p.pages = collectedPages
         }
         payload = p
     }
@@ -329,6 +378,7 @@ struct WebViewRepresentable: UIViewRepresentable {
             ucc.addUserScript(WKUserScript(source: hook, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }
         ucc.add(controller, name: "cdz")
+        ucc.add(controller, name: "cdzCapture")
         config.userContentController = ucc
         config.websiteDataStore = .default()
         let wv = WKWebView(frame: .zero, configuration: config)
