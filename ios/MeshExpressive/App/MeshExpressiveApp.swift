@@ -10,31 +10,39 @@ struct MeshExpressiveApp: App {
 
 struct RootView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var systemScheme
     @AppStorage("accent") private var accent = AccentPalette.violet.rawValue
     @AppStorage("appearance") private var appearance = 0
     @State private var tab: MainTab = .home
+    @State private var showMenu = false
 
-    private var tint: Color { (AccentPalette(rawValue: accent) ?? .violet).color }
+    private var isDark: Bool { appearance == 0 ? systemScheme == .dark : appearance == 2 }
+    private var scheme: MeshScheme { MeshScheme.make(hue: (AccentPalette(rawValue: accent) ?? .violet).hue, dark: isDark) }
 
     var body: some View {
         @Bindable var store = store
-        TabView(selection: $tab) {
-            Tab(MainTab.home.title, systemImage: MainTab.home.icon, value: MainTab.home) {
-                NavigationStack { DashboardScreen() }
+        ZStack(alignment: .bottom) {
+            MeshBackdrop()
+            VStack(spacing: 0) {
+                MeshTopBar(title: tab == .home ? "Дневник МЭШ" : tab.title, initials: store.student.initials, avatarURL: store.student.avatarURL,
+                           onMenu: { showMenu = true }, onAvatar: { showMenu = true })
+                Group {
+                    switch tab {
+                    case .home: DashboardScreen()
+                    case .schedule: ScheduleScreen()
+                    case .homework: HomeworkScreen()
+                    case .marks: MarksScreen()
+                    }
+                }
+                .frame(maxHeight: .infinity)
+                .transition(.opacity)
             }
-            Tab(MainTab.schedule.title, systemImage: MainTab.schedule.icon, value: MainTab.schedule) {
-                NavigationStack { ScheduleScreen() }
-            }
-            Tab(MainTab.homework.title, systemImage: MainTab.homework.icon, value: MainTab.homework) {
-                NavigationStack { HomeworkScreen() }
-            }
-            Tab(MainTab.marks.title, systemImage: MainTab.marks.icon, value: MainTab.marks) {
-                NavigationStack { MarksScreen() }
-            }
+            GlassDock(selection: $tab).padding(.bottom, 8)
         }
-        .tabBarMinimizeBehavior(.onScrollDown)
-        .tint(tint)
+        .environment(\.mesh, scheme)
         .preferredColorScheme(appearance == 0 ? nil : (appearance == 2 ? .dark : .light))
+        .tint(scheme.primary)
+        .sheet(isPresented: $showMenu) { MenuSheet().environment(\.mesh, scheme) }
         .alert("Ошибка", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(store.error ?? "") }

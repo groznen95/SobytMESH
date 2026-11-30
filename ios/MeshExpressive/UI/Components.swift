@@ -1,131 +1,285 @@
 import SwiftUI
 
-// Нативные iOS-компоненты: системные шрифты и цвета, сгруппированные списки.
-// Liquid Glass — только там, где его даёт система (таб-бар, навбар, кнопки .glass).
+// Компоненты M3 Expressive + Liquid Glass. Порт ui/components (DockComponents, M3ConnectedButtonGroup,
+// ExpressiveMarkPlaque, ExpressiveEmptyState…).
 
-/// Аватар: фото из avatarmanagement, иначе инициалы на системном сером.
+// MARK: - Surfaces
+
+/// Карточная поверхность. Раньше здесь было стекло на каждой карточке — это и тормозило
+/// (каждая карточка заново размывала фон). Теперь сплошная тональная заливка с лёгким тоном
+/// и тонкой обводкой; настоящее стекло осталось только у навигации (док, кнопки шапки, всплывашки).
+struct MeshSurface<S: Shape>: ViewModifier {
+    @Environment(\.mesh) private var c
+    let tint: Color?
+    let shape: S
+    func body(content: Content) -> some View {
+        content
+            .background {
+                shape.fill(c.surfaceContainerLow)
+                    .overlay { if let tint { shape.fill(tint) } }
+                    .overlay { shape.stroke(c.outline.opacity(0.12), lineWidth: 0.5) }
+            }
+    }
+}
+
+extension View {
+    /// Поверхность карточки (имя оставлено прежним, чтобы не трогать экраны).
+    func meshGlass<S: Shape>(_ tint: Color? = nil, in shape: S, interactive: Bool = false) -> some View {
+        modifier(MeshSurface(tint: tint, shape: shape))
+    }
+}
+
+/// Фон приложения: статичный мягкий градиент (дешёвый, без блюра).
+struct MeshBackdrop: View {
+    @Environment(\.mesh) private var c
+    var body: some View {
+        LinearGradient(colors: [c.primaryContainer.opacity(0.35), c.surface, c.surface],
+                       startPoint: .top, endPoint: .center)
+            .background(c.surface)
+            .ignoresSafeArea()
+    }
+}
+
+// MARK: - Cards
+
+struct ExpressiveCard<Content: View>: View {
+    var tint: Color?
+    var shape: AnyShape = AnyShape(M3.card)
+    @ViewBuilder var content: Content
+    var body: some View {
+        content
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .meshGlass(tint, in: shape)
+    }
+}
+
+struct Pill: View {
+    @Environment(\.mesh) private var c
+    let text: String
+    var background: Color?
+    var foreground: Color?
+    var icon: String?
+    var body: some View {
+        HStack(spacing: 6) {
+            if let icon { Image(systemName: icon).font(.system(size: 13, weight: .bold)).symbolRenderingMode(.hierarchical) }
+            Text(text).font(.meshLabel)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .foregroundStyle(foreground ?? c.onSurface)
+        .meshGlass((background ?? c.primary).opacity(background == nil ? 0.25 : 0.6), in: Capsule())
+    }
+}
+
+/// Аватар: фото из avatarmanagement в форме «печенья», иначе инициалы.
 struct AvatarView: View {
+    @Environment(\.mesh) private var c
     let url: URL?
     let initials: String
     var size: CGFloat = 44
     var body: some View {
         ZStack {
-            Circle().fill(Color(.systemGray5))
-            Text(initials).font(.system(size: size * 0.38, weight: .semibold)).foregroundStyle(.secondary)
+            Circle().fill(c.primaryContainer)
+            Text(initials).font(.system(size: size * 0.36, weight: .bold, design: .rounded)).foregroundStyle(c.onPrimaryContainer)
             if let url {
-                AsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
+                AsyncImage(url: url) { img in img.resizable().scaledToFill() } placeholder: { Color.clear }
                     .frame(width: size, height: size).clipShape(Circle())
             }
         }
         .frame(width: size, height: size)
+        .overlay(Circle().stroke(.white.opacity(0.25), lineWidth: 1))
     }
 }
 
-/// Отметка: цифра на скруглённой плашке системного цвета.
+/// Плашка оценки (ExpressiveMarkPlaque.kt): цвет по значению, «*» для заменённых точек, вес снизу.
 struct MarkPlaque: View {
+    @Environment(\.mesh) private var c
     let value: String
     var weight: Double? = nil
-    var size: CGFloat = 30
+    var size: CGFloat = 44
     var color: Color {
         switch markNumeric(value).map({ Int($0.rounded()) }) {
-        case 5: .green
-        case 4: .blue
-        case 3: .orange
-        case 2, 1: .red
-        default: .gray
+        case 5: Color(red: 0.30, green: 0.69, blue: 0.31)
+        case 4: Color(red: 0.25, green: 0.55, blue: 0.95)
+        case 3: Color(red: 0.98, green: 0.65, blue: 0.15)
+        case 2, 1: Color(red: 0.90, green: 0.27, blue: 0.27)
+        default: c.outline
         }
     }
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 1) {
-            Text(value).font(.system(size: size * 0.55, weight: .bold).monospacedDigit())
+        VStack(spacing: 0) {
+            Text(value).font(.system(size: size * 0.45, weight: .heavy, design: .rounded))
             if let weight, weight != 1 {
-                Text("×\(Int(weight))").font(.system(size: size * 0.3, weight: .semibold))
+                Text("×\(weight.formatted(.number.precision(.fractionLength(0...1))))").font(.system(size: size * 0.22, weight: .bold))
             }
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 6)
         .frame(minWidth: size, minHeight: size)
-        .background(color, in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+        .padding(.horizontal, value.count > 2 ? 6 : 0)
+        .background(color.gradient, in: RoundedRectangle(cornerRadius: size * 0.32, style: .continuous))
     }
 }
 
-/// Строка урока в стиле «Календаря»: время слева, предмет и детали справа.
-struct LessonRow: View {
-    let lesson: EventItem
+// MARK: - Connected button group (M3ConnectedButtonGroup.kt) на стекле
+
+struct ConnectedButtonGroup<T: Hashable>: View {
+    @Environment(\.mesh) private var c
+    let options: [T]
+    @Binding var selection: T
+    let label: (T) -> String
+    var icon: ((T) -> String?)? = nil
+    @Namespace private var ns
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(MeshDate.time(lesson.startAt)).font(.subheadline.weight(.semibold).monospacedDigit())
-                Text(MeshDate.time(lesson.finishAt)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            }
-            .frame(width: 46, alignment: .trailing)
-            Capsule().fill(Color.accentColor).frame(width: 3).padding(.vertical, 2)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(lesson.subjectName ?? lesson.title ?? "Урок").font(.body.weight(.semibold))
-                        .strikethrough(lesson.cancelled == true)
-                    if lesson.cancelled == true { Text("отменён").font(.caption).foregroundStyle(.red) }
-                    if lesson.replaced == true { Text("замена").font(.caption).foregroundStyle(.orange) }
-                }
-                if let r = lesson.roomNumber ?? lesson.roomName, !r.isEmpty {
-                    Text("Каб. \(r)").font(.subheadline).foregroundStyle(.secondary)
-                }
-                if let hw = lesson.homework?.descriptions?.filter({ !$0.isEmpty && $0 != "не задано" }), !hw.isEmpty {
-                    Text(hw.joined(separator: "; ")).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                }
-            }
-            Spacer(minLength: 0)
-            HStack(spacing: 4) {
-                ForEach(lesson.marks ?? [], id: \.self) { m in MarkPlaque(value: m.value ?? "?", weight: m.weight, size: 26) }
-            }
-        }
-        .padding(.vertical, 2)
-    }
-}
-
-/// Кнопка профиля в навбаре (открывает меню). Добавляется ко всем вкладкам.
-struct ProfileToolbar: ViewModifier {
-    @Environment(AppStore.self) private var store
-    @State private var showMenu = false
-    func body(content: Content) -> some View {
-        content
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showMenu = true } label: {
-                        AvatarView(url: store.student.avatarURL, initials: store.student.initials, size: 32)
+        GlassEffectContainer(spacing: 4) {
+            HStack(spacing: 2) {
+                ForEach(options, id: \.self) { opt in
+                    let on = opt == selection
+                    Button {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { selection = opt }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if on { Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)) }
+                            else if let i = icon?(opt) { Image(systemName: i).font(.system(size: 13, weight: .semibold)) }
+                            Text(label(opt)).font(.meshLabel).lineLimit(1).fixedSize()
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .foregroundStyle(on ? c.onPrimaryContainer : c.onSurfaceVariant)
+                        .background {
+                            if on { Capsule().fill(c.primaryContainer.opacity(0.9)).matchedGeometryEffect(id: "sel", in: ns) }
+                        }
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Профиль и настройки")
                 }
             }
-            .sheet(isPresented: $showMenu) { MenuSheet() }
+            .padding(4)
+            .meshGlass(in: Capsule())
+        }
+        .sensoryFeedback(.selection, trigger: selection)
     }
 }
 
-extension View {
-    func profileToolbar() -> some View { modifier(ProfileToolbar()) }
+// MARK: - Top bar & dock with Liquid Glass
+
+struct MeshTopBar: View {
+    @Environment(\.mesh) private var c
+    let title: String
+    let initials: String
+    var avatarURL: URL?
+    var onMenu: () -> Void
+    var onAvatar: () -> Void
+    var body: some View {
+        HStack {
+            Button(action: onMenu) {
+                Image(systemName: "line.3.horizontal.decrease").font(.system(size: 18, weight: .semibold))
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            Spacer()
+            Text(title).font(.meshTitle).foregroundStyle(c.onSurface).contentTransition(.opacity)
+                .padding(.horizontal, 18).padding(.vertical, 10)
+                .meshGlass(in: Capsule())
+            Spacer()
+            Button(action: onAvatar) { AvatarView(url: avatarURL, initials: initials, size: 46) }
+                .buttonStyle(.plain)
+        }
+        .tint(c.onSurface)
+        .padding(.horizontal, 16).padding(.vertical, 6)
+    }
 }
 
 enum MainTab: String, CaseIterable, Identifiable {
     case home, schedule, homework, marks
     var id: String { rawValue }
     var title: String {
-        switch self { case .home: "Сегодня"; case .schedule: "Расписание"; case .homework: "Задания"; case .marks: "Оценки" }
+        switch self { case .home: "Главная"; case .schedule: "Расписание"; case .homework: "Задания"; case .marks: "Оценки" }
     }
     var icon: String {
-        switch self { case .home: "sun.max"; case .schedule: "calendar"; case .homework: "checklist"; case .marks: "chart.bar" }
+        switch self {
+        case .home: "house.fill"
+        case .schedule: "calendar.day.timeline.left"
+        case .homework: "checklist"
+        case .marks: "chart.bar.xaxis.ascending"
+        }
     }
 }
 
+/// Плавающий док (DockComponents.kt) на Liquid Glass: активная вкладка — стеклянная капсула с подписью.
+struct GlassDock: View {
+    @Environment(\.mesh) private var c
+    @Binding var selection: MainTab
+    @Namespace private var ns
+    var body: some View {
+        GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 4) {
+                ForEach(MainTab.allCases) { tab in
+                    let on = tab == selection
+                    Button {
+                        withAnimation(.spring(response: 0.4, dampingFraction: 0.72)) { selection = tab }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: tab.icon).font(.system(size: 19, weight: .semibold))
+                                .symbolRenderingMode(.hierarchical)
+                                .symbolEffect(.bounce, value: on)
+                            if on { Text(tab.title).font(.meshLabel).fixedSize() }
+                        }
+                        .foregroundStyle(on ? c.onPrimaryContainer : c.onSurfaceVariant)
+                        .padding(.horizontal, on ? 18 : 14).frame(height: 52)
+                        .background {
+                            if on {
+                                Capsule().fill(c.primaryContainer.opacity(0.85))
+                                    .matchedGeometryEffect(id: "tab", in: ns)
+                            }
+                        }
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(6)
+            .glassEffect(.regular.interactive(), in: Capsule())
+        }
+        .sensoryFeedback(.selection, trigger: selection)
+    }
+}
+
+// MARK: - States
+
 struct EmptyStateView: View {
+    @Environment(\.mesh) private var c
     let icon: String
     let title: String
     var subtitle: String? = nil
     var body: some View {
-        ContentUnavailableView {
-            Label(title, systemImage: icon)
-        } description: {
-            if let subtitle { Text(subtitle) }
+        VStack(spacing: 12) {
+            Image(systemName: icon).font(.system(size: 40, weight: .semibold)).foregroundStyle(c.primary)
+                .symbolRenderingMode(.hierarchical)
+                .frame(width: 88, height: 88).meshGlass(c.primaryContainer.opacity(0.5), in: Circle())
+            Text(title).font(.meshTitleSmall).foregroundStyle(c.onSurface)
+            if let subtitle { Text(subtitle).font(.meshCaption).foregroundStyle(c.onSurfaceVariant).multilineTextAlignment(.center) }
+        }
+        .frame(maxWidth: .infinity).padding(.vertical, 40)
+    }
+}
+
+struct SectionHeader<Trailing: View>: View {
+    @Environment(\.mesh) private var c
+    let title: String
+    var subtitle: String? = nil
+    @ViewBuilder var trailing: Trailing
+    var body: some View {
+        HStack(alignment: .center) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.meshHeadline).foregroundStyle(c.onSurface)
+                if let subtitle { Text(subtitle).font(.meshCaption).foregroundStyle(c.onSurfaceVariant) }
+            }
+            Spacer()
+            trailing
         }
     }
+}
+
+extension SectionHeader where Trailing == EmptyView {
+    init(title: String, subtitle: String? = nil) { self.init(title: title, subtitle: subtitle) { EmptyView() } }
 }

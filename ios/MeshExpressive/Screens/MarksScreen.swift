@@ -1,22 +1,24 @@
 import SwiftUI
 
-// Вкладка «Оценки». Порт ui/screens/MarksScreen.kt + MarkCalculatorScreen.kt в нативном iOS-стиле.
+// Порт ui/screens/MarksScreen.kt + MarkCalculatorScreen.kt
 
 struct MarksScreen: View {
     @Environment(AppStore.self) private var store
-    enum Mode: String, CaseIterable { case subjects = "Предметы", dates = "По датам" }
+    @Environment(\.mesh) private var c
+    enum Mode: String, CaseIterable { case subjects = "Предметы", dates = "Даты" }
     @State private var mode: Mode = .subjects
     @State private var selected: StudyPeriod?
     @State private var openMark: MarkByDate?
+    @State private var calcSubject: SubjectMarks?
 
     private var period: StudyPeriod? { selected ?? store.currentPeriod }
 
-    /// Итоговая отметка предмета за выбранный период.
+    /// Итоговая отметка предмета за выбранный период (subject_marks отдаёт periods с названиями).
     private func summary(_ s: SubjectMarks) -> SubjectMarks.Period? {
         guard let name = period?.name else { return s.periods?.last }
         return s.periods?.first { $0.title == name }
     }
-    /// Оценки предмета за период: /marks за учебный год, разложенные по предмету и датам периода (как в Android).
+    /// Оценки предмета за период. Как в Android: /marks за учебный год, разложенные по предмету и датам периода.
     private func marks(_ s: SubjectMarks) -> [MarkByDate] {
         store.marks(in: period).filter { m in
             (s.subjectId != nil && m.subjectId == s.subjectId) || m.subjectName == s.subjectName
@@ -24,150 +26,188 @@ struct MarksScreen: View {
     }
 
     var body: some View {
-        List {
-            Section {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Средневзвешенный балл").font(.subheadline).foregroundStyle(.secondary)
-                    Text(store.average(in: period).map { String(format: "%.2f", $0) } ?? "—")
-                        .font(.system(size: 44, weight: .bold, design: .default).monospacedDigit())
-                    if let p = period, let t = p.name, let b = p.begin, let e = p.end {
-                        let f = MeshDate.ru("d MMMM")
-                        Text("\(t), \(f.string(from: b)) — \(f.string(from: e))").font(.footnote).foregroundStyle(.secondary)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                hero
+                if store.periods.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        ConnectedButtonGroup(options: store.periods, selection: Binding(get: { period ?? store.periods[0] }, set: { selected = $0 }),
+                                             label: { $0.name ?? "" })
                     }
                 }
-                .padding(.vertical, 4)
-            }
-            Section {
-                Picker("Вид", selection: $mode) {
-                    ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                SectionHeader(title: "Оценки", subtitle: ruPlural(store.subjects.count, "предмет", "предмета", "предметов")) {
+                    ConnectedButtonGroup(options: Mode.allCases, selection: $mode, label: { $0.rawValue },
+                                         icon: { $0 == .subjects ? "list.bullet" : "calendar" })
                 }
-                .pickerStyle(.segmented)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
-            }
-            if mode == .subjects {
-                Section {
+                if mode == .subjects {
                     ForEach(store.subjects) { s in
-                        let ms = marks(s)
-                        NavigationLink {
-                            SubjectDetailScreen(subject: s, summary: summary(s), marks: ms)
-                        } label: {
-                            SubjectRow(subject: s, summary: summary(s), marks: ms)
-                        }
+                        SubjectCard(subject: s, period: summary(s), marks: marks(s), onMark: { openMark = $0 },
+                                    onCalc: { calcSubject = s })
                     }
-                } header: { Text(ruPlural(store.subjects.count, "предмет", "предмета", "предметов")) }
-            } else {
-                let grouped = Dictionary(grouping: store.marks(in: period)) { String(($0.date ?? "").prefix(10)) }
-                ForEach(grouped.keys.sorted(by: >), id: \.self) { key in
-                    Section(MeshDate.parse(key).map { MeshDate.ru("d MMMM, EEEE").string(from: $0) } ?? key) {
-                        ForEach(grouped[key]!) { m in
-                            Button { openMark = m } label: {
-                                HStack(spacing: 12) {
-                                    MarkPlaque(value: m.value ?? "?", weight: m.weight)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(m.subjectName ?? "")
-                                        Text(m.controlFormName ?? "").font(.subheadline).foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                            .tint(.primary)
-                        }
-                    }
+                } else {
+                    datesList
                 }
             }
+            .padding(.horizontal, 16).padding(.bottom, 110)
         }
-        .navigationTitle("Оценки")
-        .toolbar {
-            if store.periods.count > 1 {
-                ToolbarItem(placement: .topBarLeading) {
-                    Menu {
-                        Picker("Период", selection: Binding(get: { period ?? store.periods[0] }, set: { selected = $0 })) {
-                            ForEach(store.periods) { Text($0.name ?? "").tag($0) }
-                        }
-                    } label: {
-                        Label(period?.name ?? "Период", systemImage: "calendar")
-                    }
-                }
-            }
-        }
-        .profileToolbar()
         .refreshable { try? await store.loadMarks() }
         .sheet(item: $openMark) { MarkDetailSheet(mark: $0) }
+        .sheet(item: $calcSubject) { s in MarkCalculatorSheet(subject: s, marks: marks(s)) }
     }
-}
 
-struct SubjectRow: View {
-    let subject: SubjectMarks
-    let summary: SubjectMarks.Period?
-    let marks: [MarkByDate]
-    var body: some View {
-        let avg = weightedAverage(marks.map { (value: $0.value, weight: $0.weight) })
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(subject.subjectName ?? "")
-                HStack(spacing: 4) {
-                    ForEach(Array(marks.suffix(8).enumerated()), id: \.offset) { _, m in
-                        MarkPlaque(value: m.value ?? "?", size: 22)
-                    }
-                    if marks.isEmpty { Text("Нет оценок").font(.subheadline).foregroundStyle(.secondary) }
-                }
-            }
-            Spacer()
-            VStack(alignment: .trailing, spacing: 2) {
-                if let avg { Text(String(format: "%.2f", avg)).font(.headline.monospacedDigit()) }
-                if let f = summary?.fixedValue { Text("Итог: \(f)").font(.caption).foregroundStyle(.secondary) }
+    private var hero: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Средневзвешенный балл").font(.meshBody).foregroundStyle(c.onPrimaryContainer.opacity(0.8))
+            Text("Средний балл: \(store.average(in: period).map { String(format: "%.2f", $0) } ?? "—")")
+                .font(.meshDisplay).foregroundStyle(c.onPrimaryContainer).minimumScaleFactor(0.7).lineLimit(1)
+            if let p = period, let t = p.name, let b = p.begin, let e = p.end {
+                let f = MeshDate.ru("d MMMM")
+                Text("\(t) (\(f.string(from: b)) — \(f.string(from: e)))").font(.meshCaption)
+                    .foregroundStyle(c.onPrimaryContainer.opacity(0.7))
             }
         }
-        .padding(.vertical, 2)
+        .padding(24).frame(maxWidth: .infinity, alignment: .leading)
+        .meshGlass(c.primary.opacity(0.45), in: M3.hero)
     }
-}
 
-/// Предмет: все оценки периода и калькулятор.
-struct SubjectDetailScreen: View {
-    let subject: SubjectMarks
-    let summary: SubjectMarks.Period?
-    let marks: [MarkByDate]
-    @State private var openMark: MarkByDate?
-
-    var body: some View {
-        List {
-            Section {
-                LabeledContent("Средний балл", value: weightedAverage(marks.map { (value: $0.value, weight: $0.weight) })
-                    .map { String(format: "%.2f", $0) } ?? "—")
-                if let f = summary?.fixedValue { LabeledContent("Итоговая", value: f) }
-                LabeledContent("Оценок", value: "\(marks.count)")
-            }
-            MarkCalculatorSection(marks: marks)
-            Section("Оценки") {
-                if marks.isEmpty { Text("Оценок пока нет").foregroundStyle(.secondary) }
-                ForEach(marks.sorted { ($0.date ?? "") > ($1.date ?? "") }) { m in
+    private var datesList: some View {
+        let grouped = Dictionary(grouping: store.marks(in: period)) { String(($0.date ?? "").prefix(10)) }
+        return ForEach(grouped.keys.sorted(by: >), id: \.self) { key in
+            VStack(alignment: .leading, spacing: 8) {
+                if let d = MeshDate.parse(key) {
+                    Text(MeshDate.ru("d MMMM, EEEE").string(from: d)).font(.meshTitleSmall).foregroundStyle(c.onSurfaceVariant)
+                }
+                ForEach(grouped[key]!) { m in
                     Button { openMark = m } label: {
-                        HStack(spacing: 12) {
+                        HStack(spacing: 14) {
                             MarkPlaque(value: m.value ?? "?", weight: m.weight)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(m.controlFormName ?? "Оценка")
-                                Text(MeshDate.parse(m.date).map { MeshDate.ru("d MMMM").string(from: $0) } ?? "")
-                                    .font(.subheadline).foregroundStyle(.secondary)
+                                Text(m.subjectName ?? "").font(.meshTitleSmall).foregroundStyle(c.onSurface)
+                                Text(m.controlFormName ?? "").font(.meshCaption).foregroundStyle(c.onSurfaceVariant)
                             }
+                            Spacer()
                         }
+                        .padding(14).meshGlass(in: M3.sheetCard)
                     }
-                    .tint(.primary)
+                    .buttonStyle(.plain)
                 }
             }
         }
-        .navigationTitle(subject.subjectName ?? "Предмет")
-        .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $openMark) { MarkDetailSheet(mark: $0) }
     }
 }
 
-/// Калькулятор: сколько нужно отметок для целевого среднего.
-struct MarkCalculatorSection: View {
+struct SubjectCard: View {
+    @Environment(\.mesh) private var c
+    let subject: SubjectMarks
+    let period: SubjectMarks.Period?
+    let marks: [MarkByDate]
+    var onMark: (MarkByDate) -> Void
+    var onCalc: () -> Void
+    @State private var expanded = false
+
+    var body: some View {
+        let avg = weightedAverage(marks.map { (value: $0.value, weight: $0.weight) })
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(subject.subjectName ?? "").font(.meshTitle).foregroundStyle(c.onSurface)
+                    Text("\(ruPlural(marks.count, "оценка", "оценки", "оценок"))\(period?.fixedValue != nil ? " • Итоговая оценка выставлена" : "")")
+                        .font(.meshCaption).foregroundStyle(c.onSurfaceVariant)
+                }
+                Spacer(minLength: 4)
+                if let f = period?.fixedValue {
+                    let numeric = markNumeric(f) != nil
+                    Pill(text: "Итог: \(f)", background: numeric ? c.successContainer : c.surfaceContainerHighest,
+                         foreground: numeric ? c.onSuccessContainer : c.onSurfaceVariant, icon: "checkmark.seal.fill")
+                }
+                if let avg { Pill(text: String(format: "%.2f", avg), background: c.surfaceContainerHigh, foreground: c.onSurface) }
+                Image(systemName: "chevron.down").rotationEffect(.degrees(expanded ? 180 : 0)).foregroundStyle(c.onSurfaceVariant)
+            }
+            if expanded {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(marks) { m in
+                            Button { onMark(m) } label: { MarkPlaque(value: m.value ?? "?", weight: m.weight) }.buttonStyle(.plain)
+                        }
+                    }
+                }
+                Button(action: onCalc) { Label("Калькулятор оценок", systemImage: "function") }
+                    .buttonStyle(.glass).tint(c.primary)
+            }
+        }
+        .padding(20)
+        .meshGlass(in: M3.card)
+        .contentShape(M3.card)
+        .onTapGesture { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { expanded.toggle() } }
+    }
+}
+
+struct MarkDetailSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.mesh) private var c
+    let mark: MarkByDate
+    @State private var details: MarkDetails?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 16) {
+                    MarkPlaque(value: mark.value ?? "?", weight: mark.weight, size: 64)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(mark.subjectName ?? "").font(.meshTitle)
+                        Text(mark.controlFormName ?? "").font(.meshBody).foregroundStyle(c.onSurfaceVariant)
+                    }
+                }
+                infoRow("Вес", (mark.weight ?? 1).formatted())
+                if let d = mark.date { infoRow("Дата", d) }
+                if let t = details?.createdAt ?? mark.createdAt { infoRow("Выставлена", t.replacingOccurrences(of: "T", with: " ")) }
+                if let cm = details?.comment ?? mark.comment, !cm.isEmpty { infoRow("Комментарий", cm) }
+                if let hist = details?.history, !hist.isEmpty {
+                    Text("История изменений").font(.meshTitleSmall)
+                    ForEach(hist, id: \.self) { h in
+                        HStack { Text(h.before?.value ?? "—"); Image(systemName: "arrow.right"); Text(h.after?.value ?? "—"); Spacer(); Text(h.date ?? "") }
+                            .font(.meshBody).padding(12).meshGlass(c.surfaceContainerHighest.opacity(0.35), in: M3.inner)
+                    }
+                }
+                if let dist = details?.classResults?.marksDistributions, !dist.isEmpty {
+                    Text("Успеваемость класса").font(.meshTitleSmall)
+                    ForEach(dist, id: \.self) { d in
+                        HStack(spacing: 10) {
+                            MarkPlaque(value: d.markValue?.origin ?? "\(d.markValue?.five ?? 0)", size: 32)
+                            GeometryReader { g in
+                                Capsule().fill(c.primary).frame(width: g.size.width * CGFloat(d.percentageOfStudents ?? 0) / 100)
+                            }.frame(height: 10)
+                            Text("\(d.numberOfStudents ?? 0)").font(.meshLabel).frame(width: 32)
+                        }
+                    }
+                }
+            }
+            .padding(24)
+        }
+        .presentationDetents([.medium, .large])
+        .presentationBackground(.regularMaterial)
+        .task {
+            guard !store.isDemo, let id = mark.id else { return }
+            details = try? await MeshAPI.shared.markDetails(markId: id, personGuid: store.student.personGuid)
+        }
+    }
+
+    private func infoRow(_ k: String, _ v: String) -> some View {
+        HStack(alignment: .top) { Text(k).foregroundStyle(c.onSurfaceVariant); Spacer(); Text(v).multilineTextAlignment(.trailing) }
+            .font(.meshBody).padding(14).meshGlass(c.surfaceContainerHighest.opacity(0.35), in: M3.inner)
+    }
+}
+
+/// Калькулятор: сколько пятёрок (или четвёрок) нужно для целевого среднего.
+struct MarkCalculatorSheet: View {
+    @Environment(\.mesh) private var c
+    let subject: SubjectMarks
     let marks: [MarkByDate]
     @State private var target = 4.5
     @State private var addValue = 5
     @State private var addWeight = 1.0
 
+    private var current: Double? { weightedAverage(marks.map { (value: $0.value, weight: $0.weight) }) }
     private var needed: Int? {
         var sum = 0.0, w = 0.0
         for m in marks { if let v = markNumeric(m.value) { sum += v * (m.weight ?? 1); w += m.weight ?? 1 } }
@@ -178,75 +218,29 @@ struct MarkCalculatorSection: View {
     }
 
     var body: some View {
-        Section {
-            Stepper(value: $target, in: 2.5...5, step: 0.1) {
-                LabeledContent("Цель", value: String(format: "%.1f", target))
+        VStack(alignment: .leading, spacing: 20) {
+            Text(subject.subjectName ?? "").font(.meshHeadline)
+            Text("Сейчас: \(current.map { String(format: "%.2f", $0) } ?? "—")").font(.meshTitleSmall).foregroundStyle(c.onSurfaceVariant)
+            VStack(alignment: .leading) {
+                Text("Цель: \(String(format: "%.2f", target))").font(.meshLabel)
+                Slider(value: $target, in: 2.5...5, step: 0.05).tint(c.primary)
             }
-            Picker("Оценка", selection: $addValue) { ForEach([5, 4, 3], id: \.self) { Text("\($0)").tag($0) } }
-            Picker("Вес", selection: $addWeight) { ForEach([1.0, 2.0, 3.0], id: \.self) { Text("\(Int($0))").tag($0) } }
+            Picker("Оценка", selection: $addValue) { ForEach([5, 4, 3], id: \.self) { Text("\($0)") } }.pickerStyle(.segmented)
+            Picker("Вес", selection: $addWeight) { ForEach([1.0, 2.0, 3.0], id: \.self) { Text("вес \(Int($0))") } }.pickerStyle(.segmented)
             Group {
                 if let n = needed {
-                    Text(n == 0 ? "Цель уже достигнута" : "Нужно ещё \(n) × «\(addValue)»")
+                    Text(n == 0 ? "Цель уже достигнута 🎉" : "Нужно ещё \(n) × «\(addValue)»")
                 } else {
                     Text("С оценкой «\(addValue)» цель недостижима")
                 }
             }
-            .font(.headline)
-        } header: { Text("Калькулятор") }
-    }
-}
-
-struct MarkDetailSheet: View {
-    @Environment(AppStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
-    let mark: MarkByDate
-    @State private var details: MarkDetails?
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    HStack(spacing: 14) {
-                        MarkPlaque(value: mark.value ?? "?", weight: mark.weight, size: 52)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(mark.subjectName ?? "").font(.headline)
-                            Text(mark.controlFormName ?? "").foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-                Section {
-                    LabeledContent("Вес", value: (mark.weight ?? 1).formatted())
-                    if let d = mark.date { LabeledContent("Дата", value: d) }
-                    if let t = details?.createdAt ?? mark.createdAt { LabeledContent("Выставлена", value: t.replacingOccurrences(of: "T", with: " ")) }
-                    if let cm = details?.comment ?? mark.comment, !cm.isEmpty { LabeledContent("Комментарий", value: cm) }
-                }
-                if let hist = details?.history, !hist.isEmpty {
-                    Section("История изменений") {
-                        ForEach(hist, id: \.self) { h in
-                            LabeledContent(h.date ?? "", value: "\(h.before?.value ?? "—") → \(h.after?.value ?? "—")")
-                        }
-                    }
-                }
-                if let dist = details?.classResults?.marksDistributions, !dist.isEmpty {
-                    Section("Успеваемость класса") {
-                        ForEach(dist, id: \.self) { d in
-                            HStack(spacing: 10) {
-                                MarkPlaque(value: d.markValue?.origin ?? "\(d.markValue?.five ?? 0)", size: 26)
-                                ProgressView(value: Double(d.percentageOfStudents ?? 0), total: 100)
-                                Text("\(d.numberOfStudents ?? 0)").monospacedDigit().foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Оценка").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
+            .font(.meshTitle).foregroundStyle(c.onPrimaryContainer)
+            .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+            .meshGlass(c.primaryContainer.opacity(0.8), in: M3.card)
+            Spacer()
         }
-        .presentationDetents([.medium, .large])
-        .task {
-            guard !store.isDemo, let id = mark.id else { return }
-            details = try? await MeshAPI.shared.markDetails(markId: id, personGuid: store.student.personGuid)
-        }
+        .padding(24)
+        .presentationDetents([.medium])
+        .presentationBackground(.regularMaterial)
     }
 }

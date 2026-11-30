@@ -1,11 +1,10 @@
 import SwiftUI
 
-// Дополнительные разделы из профиля. Порт AttendanceScreen.kt, MealsScreen.kt, RatingScreen.kt,
-// GiftsScreen.kt, PortfolioScreen.kt (+ ГИА из ExamsScreen.kt), ClassmatesScreen.kt — в нативном стиле.
-// Не портировано намеренно: раскрытие анонимного рейтинга и «инспектор» ID одноклассников,
-// отправка подарков, опросы об учителях.
+// Дополнительные разделы из бокового меню. Порт AttendanceScreen.kt, MealsScreen.kt, RatingScreen.kt,
+// GiftsScreen.kt, PortfolioScreen.kt (+ ГИА из ExamsScreen.kt).
+// Не портировано намеренно: раскрытие анонимного рейтинга и «инспектор» ID одноклассников, отправка подарков, опросы об учителях.
 
-/// Оболочка раздела: загрузка, ошибка, pull-to-refresh.
+/// Общая оболочка раздела: фон со стеклом, загрузка, ошибка, pull-to-refresh.
 struct FeaturePage<Content: View>: View {
     let title: String
     let load: () async throws -> Void
@@ -14,18 +13,19 @@ struct FeaturePage<Content: View>: View {
     @State private var error: String?
 
     var body: some View {
-        List {
-            if loading {
-                HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear)
-            } else if let error {
-                EmptyStateView(icon: "exclamationmark.triangle", title: "Не удалось загрузить", subtitle: error)
-                    .listRowBackground(Color.clear)
-            } else {
-                content
+        ZStack {
+            MeshBackdrop()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if loading { ProgressView().frame(maxWidth: .infinity).padding(40) }
+                    else if let error { EmptyStateView(icon: "exclamationmark.triangle.fill", title: "Не удалось загрузить", subtitle: error) }
+                    else { content }
+                }
+                .padding(16).padding(.bottom, 40)
             }
+            .refreshable { await run() }
         }
         .navigationTitle(title)
-        .refreshable { await run() }
         .task { await run() }
     }
 
@@ -47,6 +47,7 @@ private func dayTitle(_ s: String?) -> String {
 
 struct AttendanceScreen: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.mesh) private var c
     @State private var days: [VisitsResponse.Day] = []
 
     var body: some View {
@@ -56,16 +57,19 @@ struct AttendanceScreen: View {
         }) {
             if days.isEmpty { EmptyStateView(icon: "door.left.hand.open", title: "Проходов нет", subtitle: "За последние 30 дней") }
             ForEach(days, id: \.self) { d in
-                Section(dayTitle(d.date)) {
-                    ForEach(d.visits ?? [], id: \.self) { v in
-                        HStack {
-                            Label(time(v.in), systemImage: "arrow.right.to.line")
-                            Spacer()
-                            Label(time(v.out), systemImage: "arrow.left.to.line")
-                            Spacer()
-                            Text(v.duration ?? "").foregroundStyle(.secondary)
+                ExpressiveCard {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(dayTitle(d.date)).font(.meshTitleSmall)
+                        ForEach(d.visits ?? [], id: \.self) { v in
+                            HStack(spacing: 10) {
+                                Label(time(v.in), systemImage: "arrow.right.to.line").foregroundStyle(c.success)
+                                Label(time(v.out), systemImage: "arrow.left.to.line").foregroundStyle(c.primary)
+                                Spacer()
+                                if let dur = v.duration { Pill(text: dur, icon: "clock") }
+                                if v.isIncomplete == true { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange) }
+                            }
+                            .font(.meshBody)
                         }
-                        .monospacedDigit()
                     }
                 }
             }
@@ -83,6 +87,7 @@ struct AttendanceScreen: View {
 
 struct MealsScreen: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.mesh) private var c
     @State private var orders: [OrdersResponse.Order] = []
 
     var body: some View {
@@ -91,25 +96,26 @@ struct MealsScreen: View {
             orders = try await MeshAPI.shared.mealOrders(personGuid: store.student.personGuid,
                                                          from: Date().addingTimeInterval(-60 * 86400), to: Date())
         }) {
-            Section {
-                LabeledContent("Баланс карты") {
-                    Text(store.mealsBalanceRub.map { $0.formatted(.currency(code: "RUB").locale(Locale(identifier: "ru_RU"))) } ?? "—")
-                        .font(.title2.weight(.semibold))
-                }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Баланс карты").font(.meshBody).foregroundStyle(c.onPrimaryContainer.opacity(0.8))
+                Text(store.mealsBalanceRub.map { $0.formatted(.currency(code: "RUB").locale(Locale(identifier: "ru_RU"))) } ?? "—")
+                    .font(.meshDisplay).foregroundStyle(c.onPrimaryContainer)
             }
-            Section("Покупки за 60 дней") {
-                if orders.isEmpty { Text("Покупок нет").foregroundStyle(.secondary) }
-                ForEach(orders) { o in
-                    VStack(alignment: .leading, spacing: 6) {
+            .padding(24).frame(maxWidth: .infinity, alignment: .leading)
+            .meshGlass(c.primary.opacity(0.45), in: M3.hero)
+            SectionHeader(title: "Покупки", subtitle: "за 60 дней")
+            if orders.isEmpty { EmptyStateView(icon: "fork.knife", title: "Покупок нет") }
+            ForEach(orders) { o in
+                ExpressiveCard {
+                    VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text(dayTitle(o.createdAt)).font(.headline)
+                            Text(dayTitle(o.createdAt)).font(.meshTitleSmall)
                             Spacer()
-                            Text(rub(o.totalPrice ?? o.price)).monospacedDigit()
+                            Pill(text: rub(o.totalPrice ?? o.price), icon: "creditcard")
                         }
                         ForEach(o.items ?? [], id: \.self) { i in
                             let n = i.dish ?? i.complex
-                            HStack { Text(n?.name ?? "Позиция"); Spacer(); Text(rub(n?.price)).monospacedDigit() }
-                                .font(.subheadline).foregroundStyle(.secondary)
+                            HStack { Text(n?.name ?? "Позиция").font(.meshBody); Spacer(); Text(rub(n?.price)).font(.meshCaption).foregroundStyle(c.onSurfaceVariant) }
                         }
                     }
                 }
@@ -118,10 +124,11 @@ struct MealsScreen: View {
     }
 }
 
-// MARK: - Рейтинг (успеваемость анонимно, звёзды — с именами от сервера)
+// MARK: - Рейтинг (без раскрытия одноклассников)
 
 struct RatingScreen: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.mesh) private var c
     @State private var short: RatingShort?
     @State private var rank: [ClassRankItem] = []
     @State private var stars: [StarRatingItem] = []
@@ -137,44 +144,62 @@ struct RatingScreen: View {
             rank = try await MeshAPI.shared.classRank(personGuid: store.student.personGuid, classUnitId: store.student.classUnitId)
         }) {
             let me = rank.first { $0.personId == store.student.personGuid }
-            Section {
-                LabeledContent("Место в классе", value: "\(me?.rank?.rankPlace ?? short?.rankPlace ?? 0) из \(short?.studentsCount ?? rank.count)")
-                if let p = short?.parallelRank, p > 0 { LabeledContent("В параллели", value: "\(p) из \(short?.totalInParallel ?? 0)") }
+            HStack(spacing: 12) {
+                stat("Место в классе", "\(me?.rank?.rankPlace ?? short?.rankPlace ?? 0)", "из \(short?.studentsCount ?? rank.count)", "trophy.fill")
+                if let p = short?.parallelRank, p > 0 {
+                    stat("В параллели", "\(p)", "из \(short?.totalInParallel ?? 0)", "person.3.fill")
+                }
             }
-            Section {
-                Picker("Рейтинг", selection: $mode) { ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-                    .pickerStyle(.segmented).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
-            }
-            if mode == .stars {
-                Section {
-                    if stars.isEmpty { Text("Рейтинг пуст").foregroundStyle(.secondary) }
-                    ForEach(stars) { r in
-                        let m = r.asClassmate
-                        let mine = m.isSame(firstName: store.student.firstName, lastName: store.student.lastName)
-                        HStack {
-                            Text("\(r.rating ?? 0)").monospacedDigit().foregroundStyle(.secondary).frame(width: 28, alignment: .leading)
-                            Text(m.name).fontWeight(mine ? .semibold : .regular)
-                            if mine { Text("Вы").font(.caption).foregroundStyle(.tint) }
-                            Spacer()
-                            Label("\(r.spentPoints ?? 0)", systemImage: "star.fill").labelStyle(.titleAndIcon)
-                                .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-                        }
-                    }
-                } header: { Text("Потрачено звёзд") }
-            } else {
-                Section {
-                    ForEach(rank) { r in
-                        let mine = r.personId == store.student.personGuid
-                        HStack {
-                            Text("\(r.rank?.rankPlace ?? 0)").monospacedDigit().foregroundStyle(.secondary).frame(width: 28, alignment: .leading)
-                            Text(mine ? "Вы" : "Ученик").fontWeight(mine ? .semibold : .regular)
-                            Spacer()
-                            if let a = r.rank?.averageMarkFive { Text(String(format: "%.2f", a)).monospacedDigit() }
-                        }
-                    }
-                } header: { Text("Класс") } footer: { Text("МЭШ показывает этот рейтинг анонимно.") }
-            }
+            ConnectedButtonGroup(options: Mode.allCases, selection: $mode, label: { $0.rawValue },
+                                 icon: { $0 == .marks ? "chart.bar.fill" : "star.fill" })
+                .frame(maxWidth: .infinity)
+            if mode == .stars { starList } else { marksList }
         }
+    }
+
+    /// Рейтинг по звёздам: сервер отдаёт его с именами (фамилия — одной буквой), как в официальном приложении.
+    @ViewBuilder private var starList: some View {
+        SectionHeader(title: "Звёзды", subtitle: "Потрачено звёзд в магазине наград")
+        if stars.isEmpty { EmptyStateView(icon: "star", title: "Рейтинг пуст") }
+        ForEach(stars) { r in
+            let m = r.asClassmate
+            let mine = m.isSame(firstName: store.student.firstName, lastName: store.student.lastName)
+            HStack(spacing: 14) {
+                Text("\(r.rating ?? 0)").font(.system(size: 17, weight: .bold, design: .rounded))
+                    .frame(width: 40, height: 40).meshGlass((mine ? c.primary : c.surfaceContainerHighest).opacity(0.5), in: Circle())
+                Text(mine ? "\(m.name) (Вы)" : m.name).font(.meshTitleSmall)
+                Spacer()
+                Pill(text: "\(r.spentPoints ?? 0)", icon: "star.fill")
+            }
+            .padding(12)
+            .meshGlass(mine ? c.primaryContainer.opacity(0.6) : nil, in: M3.sheetCard)
+        }
+    }
+
+    /// Рейтинг успеваемости МЭШ анонимен: имена к нему не привязываем.
+    @ViewBuilder private var marksList: some View {
+            SectionHeader(title: "Класс", subtitle: "МЭШ показывает этот рейтинг анонимно")
+            ForEach(rank) { r in
+                let mine = r.personId == store.student.personGuid
+                HStack(spacing: 14) {
+                    Text("\(r.rank?.rankPlace ?? 0)").font(.system(size: 17, weight: .bold, design: .rounded))
+                        .frame(width: 40, height: 40).meshGlass((mine ? c.primary : c.surfaceContainerHighest).opacity(0.5), in: Circle())
+                    Text(mine ? "Вы" : "Ученик").font(.meshTitleSmall)
+                    Spacer()
+                    if let a = r.rank?.averageMarkFive { Pill(text: String(format: "%.2f", a)) }
+                }
+                .padding(12)
+                .meshGlass(mine ? c.primaryContainer.opacity(0.6) : nil, in: M3.sheetCard)
+            }
+    }
+
+    private func stat(_ t: String, _ v: String, _ sub: String, _ icon: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack { Text(t).font(.meshBody).foregroundStyle(c.onSurfaceVariant); Spacer(); Image(systemName: icon).foregroundStyle(c.primary) }
+            Text(v).font(.system(size: 34, weight: .bold, design: .rounded))
+            Text(sub).font(.meshCaption).foregroundStyle(c.onSurfaceVariant)
+        }
+        .padding(18).frame(maxWidth: .infinity, alignment: .leading).meshGlass(in: M3.card)
     }
 }
 
@@ -182,6 +207,7 @@ struct RatingScreen: View {
 
 struct GiftsScreen: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.mesh) private var c
     @State private var profile: GamificationProfile?
     @State private var works: [WorksResponse.Work] = []
     @State private var rewards: [ProfileRewardsResponse.Reward] = []
@@ -196,38 +222,48 @@ struct GiftsScreen: View {
             }
         }) {
             if let p = profile {
-                Section {
-                    LabeledContent("Звёзды", value: "\(p.balance ?? 0)")
-                    LabeledContent("Уровень", value: "\(p.level ?? 1)")
-                    ProgressView(value: Double(p.points ?? 0), total: Double(max(p.nextLevelXp ?? 1, 1)))
+                HStack(spacing: 16) {
+                    Image(systemName: "star.circle.fill").font(.system(size: 48)).symbolRenderingMode(.multicolor)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(p.balance ?? 0) звёзд").font(.meshHeadline)
+                        Text("Уровень \(p.level ?? 1)").font(.meshBody).foregroundStyle(c.onPrimaryContainer.opacity(0.8))
+                        ProgressView(value: Double(p.points ?? 0), total: Double(max(p.nextLevelXp ?? 1, 1))).tint(c.primary)
+                    }
                 }
+                .padding(22).frame(maxWidth: .infinity, alignment: .leading)
+                .meshGlass(c.primary.opacity(0.45), in: M3.hero)
             }
-            Section("Задания") {
-                if works.isEmpty { Text("Нет доступных заданий").foregroundStyle(.secondary) }
-                ForEach(works) { w in
-                    HStack(spacing: 12) {
-                        AsyncImage(url: w.imageUrl.flatMap(URL.init)) { $0.resizable().scaledToFill() } placeholder: { Color(.systemGray5) }
-                            .frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(w.displayTitle)
-                            if let d = w.description, !d.isEmpty { Text(d).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
+            SectionHeader(title: "Задания", subtitle: ruPlural(works.count, "доступно", "доступно", "доступно"))
+            if works.isEmpty { EmptyStateView(icon: "sparkles", title: "Нет доступных заданий") }
+            ForEach(works) { w in
+                ExpressiveCard {
+                    HStack(alignment: .top, spacing: 12) {
+                        AsyncImage(url: w.imageUrl.flatMap(URL.init)) { $0.resizable().scaledToFill() } placeholder: {
+                            Image(systemName: "puzzlepiece.fill").font(.title2).foregroundStyle(c.primary)
+                        }
+                        .frame(width: 52, height: 52).clipShape(M3.badge)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(w.displayTitle).font(.meshTitleSmall)
+                            if let d = w.description, !d.isEmpty { Text(d).font(.meshCaption).foregroundStyle(c.onSurfaceVariant).lineLimit(3) }
                         }
                         Spacer()
-                        Text("+\(w.points ?? 0)").monospacedDigit().foregroundStyle(.secondary)
+                        Pill(text: "+\(w.points ?? 0)", icon: "star.fill")
                     }
                 }
             }
-            Section("Полученные награды") {
-                if rewards.isEmpty { Text("Пока пусто").foregroundStyle(.secondary) }
+            SectionHeader(title: "Полученные награды")
+            if rewards.isEmpty { EmptyStateView(icon: "gift.fill", title: "Пока пусто") }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
                 ForEach(rewards) { r in
-                    HStack(spacing: 12) {
-                        AsyncImage(url: r.imageUrl.flatMap(URL.init)) { $0.resizable().scaledToFit() } placeholder: { Color(.systemGray5) }
-                            .frame(width: 44, height: 44)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(r.name ?? "Награда")
-                            if let f = r.from { Text("от \(f.firstName ?? "") \(f.lastName ?? "")").font(.subheadline).foregroundStyle(.secondary) }
+                    VStack(spacing: 8) {
+                        AsyncImage(url: r.imageUrl.flatMap(URL.init)) { $0.resizable().scaledToFit() } placeholder: {
+                            Image(systemName: "gift.fill").font(.largeTitle).foregroundStyle(c.primary)
                         }
+                        .frame(height: 90)
+                        Text(r.name ?? "Награда").font(.meshLabel).multilineTextAlignment(.center)
+                        if let f = r.from { Text("от \(f.firstName ?? "") \(f.lastName ?? "")").font(.meshCaption).foregroundStyle(c.onSurfaceVariant) }
                     }
+                    .padding(14).frame(maxWidth: .infinity).meshGlass(in: M3.card)
                 }
             }
         }
@@ -238,6 +274,7 @@ struct GiftsScreen: View {
 
 struct PortfolioScreen: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.mesh) private var c
     @State private var rewards: [PortfolioReward] = []
     @State private var events: [PortfolioEvent] = []
     @State private var exams: [GovExam] = []
@@ -251,36 +288,46 @@ struct PortfolioScreen: View {
             rewards = (try? await r) ?? []; events = (try? await e) ?? []; exams = (try? await x) ?? []
         }) {
             if rewards.isEmpty && events.isEmpty && exams.isEmpty {
-                EmptyStateView(icon: "rosette", title: "Портфолио пусто").listRowBackground(Color.clear)
+                EmptyStateView(icon: "medal.fill", title: "Портфолио пусто")
             }
             if !exams.isEmpty {
-                Section("Экзамены ГИА") {
-                    ForEach(exams) { x in
+                SectionHeader(title: "Экзамены ГИА")
+                ForEach(exams) { x in
+                    ExpressiveCard {
                         HStack {
-                            item(x.name, [x.formaGia, x.date])
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(x.name ?? "Экзамен").font(.meshTitleSmall)
+                                Text([x.formaGia, x.date].compactMap { $0 }.joined(separator: " • ")).font(.meshCaption).foregroundStyle(c.onSurfaceVariant)
+                            }
                             Spacer()
                             if let m = x.normalizedMarkValue { MarkPlaque(value: m) }
-                            if let p = x.primaryMarkValue { Text("\(p)/\(x.primaryMarkBasis ?? 0)").monospacedDigit().foregroundStyle(.secondary) }
+                            if let p = x.primaryMarkValue { Pill(text: "\(p)/\(x.primaryMarkBasis ?? 0)") }
                         }
                     }
                 }
             }
             if !rewards.isEmpty {
-                Section("Награды") { ForEach(rewards) { r in item(r.name, [r.levelReward?.text, r.rewardType?.text, r.date]) } }
+                SectionHeader(title: "Награды", subtitle: ruPlural(rewards.count, "запись", "записи", "записей"))
+                ForEach(rewards) { r in item("rosette", r.name, [r.levelReward?.text, r.rewardType?.text, r.date]) }
             }
             if !events.isEmpty {
-                Section("Олимпиады и мероприятия") {
-                    ForEach(events) { e in item(e.name, [e.levelOlympiad?.text ?? e.levelEvent?.text, e.category?.text, e.startDate]) }
-                }
+                SectionHeader(title: "Олимпиады и мероприятия")
+                ForEach(events) { e in item("flag.checkered", e.name, [e.levelOlympiad?.text ?? e.levelEvent?.text, e.category?.text, e.startDate]) }
             }
         }
     }
 
-    private func item(_ title: String?, _ meta: [String?]) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title ?? "")
-            Text(meta.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
+    private func item(_ icon: String, _ title: String?, _ meta: [String?]) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon).font(.title3).foregroundStyle(c.primary).symbolRenderingMode(.hierarchical)
+                .frame(width: 44, height: 44).meshGlass(c.primaryContainer.opacity(0.5), in: M3.badge)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title ?? "").font(.meshTitleSmall)
+                Text(meta.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " • ")).font(.meshCaption).foregroundStyle(c.onSurfaceVariant)
+            }
+            Spacer(minLength: 0)
         }
+        .padding(14).meshGlass(in: M3.sheetCard)
     }
 }
 
@@ -288,6 +335,7 @@ struct PortfolioScreen: View {
 
 struct ClassmatesScreen: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.mesh) private var c
     @State private var list: [Classmate] = []
     @State private var query = ""
 
@@ -300,21 +348,25 @@ struct ClassmatesScreen: View {
         FeaturePage(title: "Одноклассники", load: {
             list = try await MeshAPI.shared.classmates(classUid: store.student.classUid)
         }) {
-            Section {
-                ForEach(filtered) { m in
-                    let me = m.isSame(firstName: store.student.firstName, lastName: store.student.lastName)
-                    HStack(spacing: 12) {
-                        AvatarView(url: me ? store.student.avatarURL : nil, initials: m.initials, size: 36)
-                        Text(m.name)
-                        Spacer()
-                        if m.isBirthdayToday == true { Image(systemName: "birthday.cake").foregroundStyle(.tint) }
-                        if me { Text("Вы").foregroundStyle(.secondary) }
-                    }
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").foregroundStyle(c.onSurfaceVariant)
+                TextField("Поиск одноклассника", text: $query).textInputAutocapitalization(.words)
+            }
+            .padding(14).meshGlass(in: Capsule())
+            SectionHeader(title: store.student.className.isEmpty ? "Класс" : store.student.className,
+                          subtitle: ruPlural(list.count, "ученик", "ученика", "учеников"))
+            ForEach(filtered) { m in
+                let me = m.isSame(firstName: store.student.firstName, lastName: store.student.lastName)
+                HStack(spacing: 14) {
+                    AvatarView(url: me ? store.student.avatarURL : nil, initials: m.initials, size: 44)
+                    Text(m.name).font(.meshTitleSmall)
+                    Spacer()
+                    if m.isBirthdayToday == true { Pill(text: "День рождения", background: c.tertiaryContainer, icon: "birthday.cake.fill") }
+                    if me { Pill(text: "Вы") }
                 }
-            } header: {
-                Text("\(store.student.className) · \(ruPlural(list.count, "ученик", "ученика", "учеников"))")
+                .padding(12)
+                .meshGlass(me ? c.primaryContainer.opacity(0.6) : nil, in: M3.sheetCard)
             }
         }
-        .searchable(text: $query, prompt: "Поиск")
     }
 }

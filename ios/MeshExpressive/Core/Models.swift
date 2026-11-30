@@ -158,24 +158,47 @@ extension EventItem.Teacher {
 enum MeshDate {
     static let day: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"; return f }()
     static let iso: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime]; return f }()
-    static let ru: (String) -> DateFormatter = { fmt in let f = DateFormatter(); f.locale = Locale(identifier: "ru_RU"); f.dateFormat = fmt; return f }
+    // Форматтеры дорогие: создаём один раз и переиспользуем (раньше создавались на каждую строку списка
+    // при каждой перерисовке — заметная часть тормозов). Доступ только с главного потока.
+    private static var ruCache: [String: DateFormatter] = [:]
+    static func ru(_ fmt: String) -> DateFormatter {
+        if let f = ruCache[fmt] { return f }
+        let f = DateFormatter(); f.locale = Locale(identifier: "ru_RU"); f.dateFormat = fmt
+        ruCache[fmt] = f
+        return f
+    }
+
+    private static let fallbackFormatters: [DateFormatter] = [
+        "yyyy-MM-dd'T'HH:mm:ss.SSS", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd", "dd.MM.yyyy",
+    ].map { fmt in
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "Europe/Moscow")
+        f.dateFormat = fmt
+        return f
+    }
+    private static let hm: DateFormatter = {
+        let f = DateFormatter(); f.dateFormat = "HH:mm"; f.timeZone = TimeZone(identifier: "Europe/Moscow"); return f
+    }()
+    /// Кэш разобранных дат: одни и те же строки разбираются в списках сотни раз.
+    private static var parseCache: [String: Date] = [:]
 
     /// Парсит "2026-11-04T08:30:00+03:00", "2026-11-04T08:30:00" или "2026-11-04".
     static func parse(_ s: String?) -> Date? {
         guard let s, !s.isEmpty else { return nil }
-        if let d = iso.date(from: s) { return d }
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "Europe/Moscow")
-        for fmt in ["yyyy-MM-dd'T'HH:mm:ss.SSS", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd", "dd.MM.yyyy"] {
-            f.dateFormat = fmt
-            if let d = f.date(from: s) { return d }
+        if let d = parseCache[s] { return d }
+        var result = iso.date(from: s)
+        if result == nil {
+            for f in fallbackFormatters { if let d = f.date(from: s) { result = d; break } }
         }
-        return nil
+        if let result {
+            if parseCache.count > 5000 { parseCache.removeAll() } // ponytail: простой сброс вместо LRU
+            parseCache[s] = result
+        }
+        return result
     }
 
     static func time(_ s: String?) -> String {
         guard let d = parse(s) else { return "" }
-        let f = DateFormatter(); f.dateFormat = "HH:mm"; f.timeZone = TimeZone(identifier: "Europe/Moscow")
-        return f.string(from: d)
+        return hm.string(from: d)
     }
 }
 
