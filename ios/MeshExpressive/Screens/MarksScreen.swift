@@ -5,7 +5,7 @@ import SwiftUI
 struct MarksScreen: View {
     @Environment(AppStore.self) private var store
     @Environment(\.mesh) private var c
-    enum Mode: String, CaseIterable { case subjects = "Предметы", dates = "Даты" }
+    enum Mode: String, CaseIterable { case subjects = "Предметы", dates = "Даты", finals = "Итоги" }
     @State private var mode: Mode = .subjects
     @State private var selected: StudyPeriod?
     @State private var openMark: MarkByDate?
@@ -13,10 +13,9 @@ struct MarksScreen: View {
 
     private var period: StudyPeriod? { selected ?? store.currentPeriod }
 
-    /// Итоговая отметка предмета за выбранный период (subject_marks отдаёт periods с названиями).
-    private func summary(_ s: SubjectMarks) -> SubjectMarks.Period? {
-        guard let name = period?.name else { return s.periods?.last }
-        return s.periods?.first { $0.title == name }
+    /// Итоговая отметка предмета за выбранный триместр (final_marks/v2).
+    private func summary(_ s: SubjectMarks) -> String? {
+        store.finalMark(subjectId: s.subjectId, name: s.subjectName, trimester: period?.name)
     }
     /// Оценки предмета за период. Как в Android: /marks за учебный год, разложенные по предмету и датам периода.
     private func marks(_ s: SubjectMarks) -> [MarkByDate] {
@@ -29,23 +28,26 @@ struct MarksScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 hero
-                if store.periods.count > 1 {
+                if store.periods.count > 1 && mode != .finals {
                     ScrollView(.horizontal, showsIndicators: false) {
                         ConnectedButtonGroup(options: store.periods, selection: Binding(get: { period ?? store.periods[0] }, set: { selected = $0 }),
                                              label: { $0.name ?? "" })
                     }
                 }
-                SectionHeader(title: "Оценки", subtitle: ruPlural(store.subjects.count, "предмет", "предмета", "предметов")) {
+                SectionHeader(title: "Оценки", subtitle: ruPlural(store.subjects.count, "предмет", "предмета", "предметов")) { EmptyView() }
+                HStack { Spacer(minLength: 0)
                     ConnectedButtonGroup(options: Mode.allCases, selection: $mode, label: { $0.rawValue },
-                                         icon: { $0 == .subjects ? "list.bullet" : "calendar" })
-                }
+                                         icon: { [.subjects: "list.bullet", .dates: "calendar", .finals: "checkmark.seal"][$0] })
+                Spacer(minLength: 0) }
                 if mode == .subjects {
                     ForEach(store.subjects) { s in
-                        SubjectCard(subject: s, period: summary(s), marks: marks(s), onMark: { openMark = $0 },
+                        SubjectCard(subject: s, finalMark: summary(s), marks: marks(s), onMark: { openMark = $0 },
                                     onCalc: { calcSubject = s })
                     }
-                } else {
+                } else if mode == .dates {
                     datesList
+                } else {
+                    FinalMarksTable()
                 }
             }
             .padding(.horizontal, 16).padding(.bottom, 110)
@@ -99,7 +101,7 @@ struct MarksScreen: View {
 struct SubjectCard: View {
     @Environment(\.mesh) private var c
     let subject: SubjectMarks
-    let period: SubjectMarks.Period?
+    let finalMark: String?
     let marks: [MarkByDate]
     var onMark: (MarkByDate) -> Void
     var onCalc: () -> Void
@@ -111,11 +113,11 @@ struct SubjectCard: View {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(subject.subjectName ?? "").font(.meshTitle).foregroundStyle(c.onSurface)
-                    Text("\(ruPlural(marks.count, "оценка", "оценки", "оценок"))\(period?.fixedValue != nil ? " • Итоговая оценка выставлена" : "")")
+                    Text("\(ruPlural(marks.count, "оценка", "оценки", "оценок"))\(finalMark != nil ? " • Итог за триместр выставлен" : "")")
                         .font(.meshCaption).foregroundStyle(c.onSurfaceVariant)
                 }
                 Spacer(minLength: 4)
-                if let f = period?.fixedValue {
+                if let f = finalMark {
                     let numeric = markNumeric(f) != nil
                     Pill(text: "Итог: \(f)", background: numeric ? c.successContainer : c.surfaceContainerHighest,
                          foreground: numeric ? c.onSuccessContainer : c.onSurfaceVariant, icon: "checkmark.seal.fill")
@@ -242,5 +244,47 @@ struct MarkCalculatorSheet: View {
         .padding(24)
         .presentationDetents([.medium])
         .presentationBackground(.regularMaterial)
+    }
+}
+
+/// Итоговые отметки: предметы × триместры + год.
+struct FinalMarksTable: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.mesh) private var c
+
+    var body: some View {
+        let cols = store.periods.compactMap(\.name)
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Text("Предмет").frame(maxWidth: .infinity, alignment: .leading)
+                ForEach(cols, id: \.self) { Text(roman($0)).frame(width: 36) }
+                Text("Год").frame(width: 40)
+            }
+            .font(.meshLabel).foregroundStyle(c.onSurfaceVariant)
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            ForEach(store.finalMarks.sorted { ($0.name ?? "") < ($1.name ?? "") }) { s in
+                Divider().opacity(0.4)
+                HStack(spacing: 6) {
+                    Text(s.name ?? "").font(.meshBody).foregroundStyle(c.onSurface).lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    ForEach(cols, id: \.self) { t in cell(s.periods?.first { $0.name == t }?.finalMark?.value).frame(width: 36) }
+                    cell(s.yearMark?.value).frame(width: 40)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 10)
+            }
+            if store.finalMarks.isEmpty {
+                EmptyStateView(icon: "checkmark.seal", title: "Итоговых отметок пока нет")
+            }
+        }
+        .meshGlass(in: M3.card)
+    }
+
+    private func roman(_ name: String) -> String {
+        name.hasSuffix("1") ? "I" : name.hasSuffix("2") ? "II" : name.hasSuffix("3") ? "III" : name
+    }
+
+    @ViewBuilder private func cell(_ v: String?) -> some View {
+        if let v, !v.isEmpty { MarkPlaque(value: v, size: 30) }
+        else { Text("—").foregroundStyle(c.onSurfaceVariant.opacity(0.5)) }
     }
 }

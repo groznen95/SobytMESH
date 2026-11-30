@@ -23,7 +23,9 @@ final class AppStore {
     var homeworks: [HomeworkItem] = []
     var subjects: [SubjectMarks] = []
     var marksByDate: [MarkByDate] = []
+    /// Триместры учебного года (оценки и средний считаются по ним).
     var periods: [StudyPeriod] = []
+    var finalMarks: [FinalMarksResponse.Subject] = []
     var mealsBalanceRub: Double?
     var isLoading = false
     var error: String?
@@ -45,7 +47,7 @@ final class AppStore {
             try await OAuthManager.shared.login()
             isDemo = false
             // Сбросить демо-данные, иначе запросы уйдут с demo studentId.
-            student = Student(); events = []; homeworks = []; subjects = []; marksByDate = []; periods = []; mealsBalanceRub = nil
+            student = Student(); events = []; homeworks = []; subjects = []; marksByDate = []; periods = []; finalMarks = []; mealsBalanceRub = nil
             await refreshAll()
         } catch {
             if (error as NSError).code != 1 { self.error = error.localizedDescription } // 1 = пользователь закрыл окно
@@ -122,11 +124,40 @@ final class AppStore {
         session.cache(marksByDate, key: "marksByDate")
     }
 
+    /// Триместры: границы и итоговые отметки из final_marks/v2; ещё не начавшиеся — по стандартному
+    /// московскому календарю (1.09–30.11, 1.12–конец февраля, 1.03–31.05).
     func loadPeriods() async throws {
-        if let p = try? await api.studyPeriods(studentId: student.studentId), !p.isEmpty {
-            periods = p
-            session.cache(p, key: "periods")
+        var known: [FinalMarksResponse.Period] = []
+        if let year = try? await api.academicYearId(studentId: student.studentId),
+           let f = try? await api.finalMarks(studentId: student.studentId, personGuid: student.personGuid, yearId: year) {
+            finalMarks = f
+            session.cache(f, key: "finalMarks")
+            known = f.flatMap { $0.periods ?? [] }
         }
+        periods = Self.trimesters(known: known, now: Date())
+        session.cache(periods, key: "periods")
+    }
+
+    static func trimesters(known: [FinalMarksResponse.Period], now: Date) -> [StudyPeriod] {
+        let cal = Calendar(identifier: .gregorian)
+        let y = cal.component(.year, from: now) - (cal.component(.month, from: now) < 9 ? 1 : 0)
+        let febEnd = cal.range(of: .day, in: .month, for: cal.date(from: DateComponents(year: y + 1, month: 2))!)!.count
+        let defaults: [(String, String, String)] = [
+            ("Триместр 1", "\(y)-09-01", "\(y)-11-30"),
+            ("Триместр 2", "\(y)-12-01", "\(y + 1)-02-\(febEnd)"),
+            ("Триместр 3", "\(y + 1)-03-01", "\(y + 1)-05-31"),
+        ]
+        return defaults.map { name, b, e in
+            let k = known.first { $0.name == name }
+            return StudyPeriod(name: name, beginDate: k?.startDate ?? b, endDate: k?.endDate ?? e, isVacation: false)
+        }
+    }
+
+    /// Итоговая отметка предмета за триместр (или за год, если trimester == nil).
+    func finalMark(subjectId: Int64?, name: String?, trimester: String?) -> String? {
+        guard let s = finalMarks.first(where: { ($0.id != nil && $0.id == subjectId) || $0.name == name }) else { return nil }
+        guard let trimester else { return s.yearMark?.value }
+        return s.periods?.first { $0.name == trimester }?.finalMark?.value
     }
 
     func loadMeals() async throws {
@@ -180,6 +211,7 @@ final class AppStore {
         subjects = session.cached([SubjectMarks].self, key: "subjects") ?? []
         marksByDate = session.cached([MarkByDate].self, key: "marksByDate") ?? []
         periods = session.cached([StudyPeriod].self, key: "periods") ?? []
+        finalMarks = session.cached([FinalMarksResponse.Subject].self, key: "finalMarks") ?? []
     }
 
     private func loadDemo() {

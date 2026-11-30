@@ -102,6 +102,17 @@ final class MeshAPI {
         return URL(string: s.hasPrefix("http") ? s : "https://school.mos.ru\(s.hasPrefix("/") ? "" : "/")\(s)")
     }
 
+    func academicYearId(studentId: Int64) async throws -> Int64? {
+        try await get("https://school.mos.ru/api/ej/core/family/v1/periods_schedules",
+                      query: ["student_profile_id": "\(studentId)"], decode: [CorePeriodsWrapper].self).first?.academicYearId
+    }
+
+    func finalMarks(studentId: Int64, personGuid: String, yearId: Int64) async throws -> [FinalMarksResponse.Subject] {
+        try await get(Self.familyMobile + "final_marks/v2", query: [
+            "student_id": "\(studentId)", "person_id": personGuid, "academic_year_id": "\(yearId)",
+        ], decode: FinalMarksResponse.self).subjects ?? []
+    }
+
     func studyPeriods(studentId: Int64) async throws -> [StudyPeriod] {
         let list = try await get("https://school.mos.ru/api/ej/core/family/v1/periods_schedules",
                                  query: ["student_profile_id": "\(studentId)"], decode: [CorePeriodsWrapper].self)

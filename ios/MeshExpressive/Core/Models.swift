@@ -218,7 +218,7 @@ func weightedAverage<S: Sequence>(_ marks: S) -> Double? where S.Element == (val
 }
 
 /// Границы четвертей/триместров: api/ej/core/family/v1/periods_schedules.
-struct CorePeriodsWrapper: Codable { let periods: [StudyPeriod]? }
+struct CorePeriodsWrapper: Codable { let academicYearId: Int64?; let periods: [StudyPeriod]? }
 
 struct StudyPeriod: Codable, Hashable, Identifiable {
     var id: String { "\(name ?? "")|\(beginDate ?? "")" }
@@ -243,4 +243,33 @@ func ruPlural(_ n: Int, _ one: String, _ few: String, _ many: String) -> String 
     let m10 = n % 10, m100 = n % 100
     let w = (m10 == 1 && m100 != 11) ? one : ((2...4).contains(m10) && !(12...14).contains(m100)) ? few : many
     return "\(n) \(w)"
+}
+
+
+/// Отметка, которая в API бывает строкой, числом или объектом {value: ...}.
+struct FlexibleMark: Codable, Hashable {
+    let value: String?
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { value = nil }
+        else if let s = try? c.decode(String.self) { value = s }
+        else if let i = try? c.decode(Int.self) { value = String(i) }
+        else if let d = try? c.decode(Double.self) { value = d.formatted() }
+        else if let o = try? c.decode([String: FlexibleMark].self) { value = (o["value"] ?? o["mark"])?.value }
+        else { value = nil }
+    }
+    func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(value) }
+}
+
+/// Итоговые отметки: api/family/mobile/v1/final_marks/v2 (по триместрам и за год).
+struct FinalMarksResponse: Codable {
+    struct Period: Codable, Hashable {
+        let id: Int64?; let name: String?; let ordinal: String?; let finalMark: FlexibleMark?
+        let startDate: String?; let endDate: String?
+    }
+    struct Subject: Codable, Hashable, Identifiable {
+        let id: Int64?; let name: String?; let periods: [Period]?
+        let yearMark: FlexibleMark?; let intermediateAttestationMark: FlexibleMark?
+    }
+    let subjects: [Subject]?
 }
