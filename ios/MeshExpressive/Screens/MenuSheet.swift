@@ -8,6 +8,8 @@ struct MenuSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("accent") private var accent = AccentPalette.violet.rawValue
     @AppStorage("appearance") private var appearance = 0 // 0 системная, 1 светлая, 2 тёмная
+    @AppStorage("notifyMarks") private var notifyMarks = true
+    @AppStorage("liveActivity") private var liveActivity = true
 
 
     var body: some View {
@@ -40,6 +42,13 @@ struct MenuSheet: View {
                         }
                         .padding(.vertical, 4)
                     }
+                }
+                Section {
+                    Toggle(isOn: $notifyMarks) { Label("Уведомления о новых оценках", systemImage: "bell.badge") }
+                    Toggle(isOn: $liveActivity) { Label("Урок на экране блокировки", systemImage: "platter.filled.top.iphone") }
+                        .onChange(of: liveActivity) { Task { await WidgetSync.updateLiveActivity() } }
+                } header: { Text("Уведомления") } footer: {
+                    Text("Оценки проверяются в фоне, когда это разрешает iOS. Виджеты «Урок» и «Средний балл» добавляются с экрана «Домой».")
                 }
                 Section("Разделы") {
                     NavigationLink { RatingScreen() } label: { Label("Рейтинг", systemImage: "trophy.fill") }

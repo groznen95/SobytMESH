@@ -3,8 +3,14 @@ import SwiftUI
 @main
 struct MeshExpressiveApp: App {
     @State private var store = AppStore()
+    @Environment(\.scenePhase) private var phase
+    init() { MarksNotifier.register() }
     var body: some Scene {
         WindowGroup { RootView().environment(store) }
+            .onChange(of: phase) {
+                if phase == .background { MarksNotifier.schedule() }
+                if phase == .active { Task { await WidgetSync.updateLiveActivity() } }
+            }
     }
 }
 

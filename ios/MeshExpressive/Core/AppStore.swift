@@ -46,6 +46,7 @@ final class AppStore {
         do {
             try await OAuthManager.shared.login()
             isDemo = false
+            await MarksNotifier.requestPermission()
             // Сбросить демо-данные, иначе запросы уйдут с demo studentId.
             student = Student(); events = []; homeworks = []; subjects = []; marksByDate = []; periods = []; finalMarks = []; mealsBalanceRub = nil
             await refreshAll()
@@ -75,6 +76,11 @@ final class AppStore {
             _ = try await (ev, hw, mk, ml, pr)
         } catch {
             self.error = error.localizedDescription
+        }
+        WidgetSync.update(events: events, average: overallAverage, periodName: currentPeriod?.name)
+        if UserDefaults.standard.object(forKey: "notifyMarks") as? Bool ?? true {
+            await MarksNotifier.requestPermission() // спросит только один раз
+            await MarksNotifier.check()
         }
     }
 
