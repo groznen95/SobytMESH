@@ -74,6 +74,13 @@ final class AppStore {
             async let ml: () = loadMeals()
             async let pr: () = loadPeriods()
             _ = try await (ev, hw, mk, ml, pr)
+        } catch MeshAPI.APIError.unauthorized {
+            // Сессия mos.ru истекла или отозвана: выходим и просим войти заново.
+            session.logout()
+            isDemo = true
+            loadDemo()
+            self.error = "Сессия mos.ru истекла. Войдите снова через меню или баннер на главной."
+            return
         } catch {
             self.error = error.localizedDescription
         }

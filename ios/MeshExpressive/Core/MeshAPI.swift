@@ -160,6 +160,7 @@ final class MeshAPI {
         req.httpBody = body
         req.timeoutInterval = 30
         let host = comps.host ?? ""
+        let usedToken = session.authToken
         if comps.scheme == "https", host == "mos.ru" || host.hasSuffix(".mos.ru"), let token = session.authToken {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             if url.contains("/acl/") || url.contains("/api/family/web/") || url.contains("/api/ej/") || url.contains("/api/avatarmanagement/") {
@@ -179,7 +180,10 @@ final class MeshAPI {
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if status == 401 {
             guard !retried else { throw APIError.unauthorized }
-            try await OAuthManager.shared.refresh()
+            // Токен уже обновил другой запрос — просто повторяем.
+            if session.authToken == usedToken {
+                do { try await OAuthManager.shared.refresh() } catch { throw APIError.unauthorized }
+            }
             return try await raw(url, method: method, query: query, extraHeaders: extraHeaders, body: body,
                                  contentType: contentType, profileHeader: profileHeader, retried: true)
         }

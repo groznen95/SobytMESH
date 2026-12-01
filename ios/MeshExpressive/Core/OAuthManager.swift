@@ -66,7 +66,20 @@ final class OAuthManager: NSObject, ASWebAuthenticationPresentationContextProvid
     }
 
     /// Обновление токена: сначала refresh МЭШ, затем refresh mos.ru + повторный обмен.
+    private var refreshTask: Task<Void, Error>?
+
+    /// Одно обновление на всех: при старте несколько запросов одновременно получают 401, и раньше
+    /// каждый обновлял токен сам тем же refresh-токеном. Первый проходил и токен менялся, остальные
+    /// получали access_denied от mos.ru.
     func refresh() async throws {
+        if let t = refreshTask { return try await t.value }
+        let t = Task { try await performRefresh() }
+        refreshTask = t
+        defer { refreshTask = nil }
+        try await t.value
+    }
+
+    private func performRefresh() async throws {
         if let meshRefresh = session.meshRefreshToken {
             var req = URLRequest(url: URL(string: meshRefreshEndpoint)!)
             req.httpMethod = "POST"
